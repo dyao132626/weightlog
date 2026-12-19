@@ -77,21 +77,21 @@ create table if not exists public.personal_preferences (
   updated_at timestamptz not null default now()
 );
 
-grant usage on schema public to anon, authenticated;
-grant select, insert, update, delete on table public.personal_weight_entries to anon, authenticated;
-grant select, insert, update, delete on table public.personal_lift_entries to anon, authenticated;
-grant select, insert, update, delete on table public.personal_preferences to anon, authenticated;
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on table public.personal_weight_entries to authenticated;
+grant select, insert, update, delete on table public.personal_lift_entries to authenticated;
+grant select, insert, update, delete on table public.personal_preferences to authenticated;
 
 alter table public.personal_weight_entries enable row level security;
 alter table public.personal_lift_entries enable row level security;
 alter table public.personal_preferences enable row level security;
 
 drop policy if exists "Allow personal weight sync" on public.personal_weight_entries;
-create policy "Allow personal weight sync" on public.personal_weight_entries for all to anon, authenticated using (true) with check (true);
+create policy "Allow personal weight sync" on public.personal_weight_entries for all to authenticated using (profile_name = lower(auth.jwt() ->> 'email')) with check (profile_name = lower(auth.jwt() ->> 'email'));
 drop policy if exists "Allow personal lift sync" on public.personal_lift_entries;
-create policy "Allow personal lift sync" on public.personal_lift_entries for all to anon, authenticated using (true) with check (true);
+create policy "Allow personal lift sync" on public.personal_lift_entries for all to authenticated using (profile_name = lower(auth.jwt() ->> 'email')) with check (profile_name = lower(auth.jwt() ->> 'email'));
 drop policy if exists "Allow personal preferences sync" on public.personal_preferences;
-create policy "Allow personal preferences sync" on public.personal_preferences for all to anon, authenticated using (true) with check (true);`;
+create policy "Allow personal preferences sync" on public.personal_preferences for all to authenticated using (profile_name = lower(auth.jwt() ->> 'email')) with check (profile_name = lower(auth.jwt() ->> 'email'));`;
 
   // =========================================================================
   // Application State
@@ -116,7 +116,8 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
     editingLiftId: null,
     parsedLiftImports: [],
 
-    // Simple Name Sync state
+    // Google Auth & Cloud Sync state
+    session: null,
     profileName: "",
     supabaseClient: null,
     syncState: "local", // 'local' | 'syncing' | 'synced' | 'error'
@@ -133,6 +134,14 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
   const $ = (id) => document.getElementById(id);
 
   const dom = {
+    // Google Sign-In Gate
+    authGate: $("auth-gate"),
+    appShell: $("app-shell"),
+    googleSigninBtn: $("google-signin-btn"),
+    googleSigninLabel: $("google-signin-label"),
+    authGateError: $("auth-gate-error"),
+    authGateStatus: $("auth-gate-status"),
+
     unitKgBtn: $("unit-kg-btn"),
     unitLbsBtn: $("unit-lbs-btn"),
     openImportBtn: $("open-import-btn"),
@@ -152,31 +161,25 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
     viewLifting: $("view-lifting"),
     viewBody: $("view-body"),
 
-    // Overview DOM
+    // Overview DOM (Option C + Mini Sparklines)
     overviewDate: $("overview-date"),
-    overviewGreeting: $("overview-greeting"),
     ovLogLiftBtn: $("ov-log-lift-btn"),
     ovLogWeightBtn: $("ov-log-weight-btn"),
-    ovKpiBodyBtn: $("ov-kpi-body-btn"),
-    ovKpiLoadBtn: $("ov-kpi-load-btn"),
-    ovKpiTopBtn: $("ov-kpi-top-btn"),
+    ovSplitGrid: $("ov-split-grid"),
     ovBodyWeight: $("ov-body-weight"),
     ovBodyDelta: $("ov-body-delta"),
     ovBodySub: $("ov-body-sub"),
-    ovTotalLoad: $("ov-total-load"),
-    ovLiftsCountSub: $("ov-lifts-count-sub"),
-    ovTopLiftVal: $("ov-top-lift-val"),
-    ovTopLiftName: $("ov-top-lift-name"),
-    ovMuscleBars: $("ov-muscle-bars"),
-    ovPulseSubtitle: $("ov-pulse-subtitle"),
     ovOpenBodyBtn: $("ov-open-body-btn"),
     ovSparklineWrap: $("ov-sparkline-wrap"),
     ovBodySparkline: $("ov-body-sparkline"),
     ovBodyEmpty: $("ov-body-empty"),
     ovEmptyWeightBtn: $("ov-empty-weight-btn"),
+    ovStreakSummary: $("ov-streak-summary"),
+    ovHeatmapGrid: $("ov-heatmap-grid"),
+    ovHeatmapMonths: $("ov-heatmap-months"),
     ovOpenLiftsBtn: $("ov-open-lifts-btn"),
-    ovTopLiftsList: $("ov-top-lifts-list"),
-    ovRecentList: $("ov-recent-list"),
+    ovMoversList: $("ov-movers-list"),
+    ovPlateauBox: $("ov-plateau-box"),
 
     // Lifting DOM
     liftForm: $("lift-form"),
@@ -273,12 +276,8 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
     importPreviewList: $("import-preview-list"),
     confirmImportBtn: $("confirm-import-btn"),
 
-    // Sync Modal (Simple Name Sync)
+    // Account & Sync Modal
     syncModal: $("sync-modal"),
-    profileLoginForm: $("profile-login-form"),
-    profileNameInput: $("profile-name-input"),
-    profileLoginBtn: $("profile-login-btn"),
-    syncErrorMsg: $("sync-error-msg"),
     profileSignedIn: $("profile-signed-in"),
     profileNameDisplay: $("profile-name-display"),
     syncLastTime: $("sync-last-time"),
@@ -1397,21 +1396,116 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
   }
 
   // =========================================================================
-  // OVERVIEW: Minimalistic Editorial Visualizations
+  // OVERVIEW: Gym Cockpit (Option C + Mini Progression Sparklines)
   // =========================================================================
+  function daysBetweenISO(isoA, isoB) {
+    const a = new Date(isoA + "T00:00:00").getTime();
+    const b = new Date(isoB + "T00:00:00").getTime();
+    return Math.max(0, Math.round((b - a) / 86400000));
+  }
+
+  function buildMiniSparklineSvg(values, highlightPositive = true) {
+    const w = 78;
+    const h = 26;
+    const pad = 3;
+    const nums = values.map(Number).filter((v) => !Number.isNaN(v));
+    if (nums.length === 0) return "";
+
+    const stroke = highlightPositive ? "var(--chart-avg)" : "var(--text-muted)";
+    if (nums.length === 1) {
+      const y = h / 2;
+      return `<svg class="mini-spark-svg" viewBox="0 0 ${w} ${h}" aria-hidden="true">
+        <line x1="${pad}" y1="${y}" x2="${w - pad}" y2="${y}" stroke="${stroke}" stroke-width="1.6" stroke-dasharray="3 3" stroke-opacity="0.65" />
+        <circle cx="${w - pad}" cy="${y}" r="2.6" fill="${stroke}" />
+      </svg>`;
+    }
+
+    const min = Math.min(...nums);
+    const max = Math.max(...nums);
+    const span = max - min || 1;
+    const pts = nums.map((v, i) => ({
+      x: pad + (i / (nums.length - 1)) * (w - pad * 2),
+      y: pad + (h - pad * 2) - ((v - min) / span) * (h - pad * 2),
+    }));
+
+    const line = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    const area = `${line} L${pts[pts.length - 1].x.toFixed(1)},${h} L${pts[0].x.toFixed(1)},${h} Z`;
+    const last = pts[pts.length - 1];
+
+    return `<svg class="mini-spark-svg" viewBox="0 0 ${w} ${h}" aria-hidden="true">
+      <path d="${area}" fill="${stroke}" fill-opacity="0.14" />
+      <path d="${line}" fill="none" stroke="${stroke}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+      <circle cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="2.6" fill="${stroke}" />
+    </svg>`;
+  }
+
   function renderOverview() {
-    const now = new Date();
-    dom.overviewDate.textContent = now.toLocaleDateString(undefined, {
+    const today = todayISO();
+    dom.overviewDate.textContent = new Date().toLocaleDateString(undefined, {
       weekday: "short",
       day: "numeric",
       month: "short",
-      year: "numeric",
     });
-    dom.overviewGreeting.textContent = state.profileName
-      ? `${state.profileName}'s Training Snapshot`
-      : "Your Training Snapshot";
 
-    // 1. Body Weight KPI
+    const summaries = getExerciseSummaries();
+
+    // 1. Split Readiness (4 cards: Push, Pull & Arms, Legs, Core & Rehab)
+    const splits = [
+      { label: "Push", filterCat: "Push", cats: ["Push"], preferredLead: "bench press" },
+      { label: "Pull & Arms", filterCat: "Pull", cats: ["Pull", "Arms"], preferredLead: "lat machine" },
+      { label: "Legs", filterCat: "Legs", cats: ["Legs"], preferredLead: "leg press" },
+      { label: "Core & Rehab", filterCat: "Rotators", cats: ["Core", "Rotators"], preferredLead: "internal rotator" },
+    ];
+
+    dom.ovSplitGrid.innerHTML = splits
+      .map((sp) => {
+        const groupExercises = summaries.filter((s) => sp.cats.includes(s.category));
+        let lastDate = null;
+        for (const ex of groupExercises) {
+          if (!lastDate || ex.latest.entry_date > lastDate) lastDate = ex.latest.entry_date;
+        }
+        const daysAgo = lastDate ? daysBetweenISO(lastDate, today) : null;
+        const isReady = daysAgo === null || daysAgo >= 3;
+        const statusText =
+          daysAgo === null
+            ? "Ready"
+            : isReady
+              ? "Ready"
+              : daysAgo === 0
+                ? "Today"
+                : `${daysAgo}d ago`;
+
+        const lead =
+          groupExercises.find((e) => e.key === sp.preferredLead) ||
+          [...groupExercises].sort((a, b) => Number(b.latest.weight) - Number(a.latest.weight))[0] ||
+          null;
+
+        const sparkVals = lead ? lead.sessions.slice(-8).map((s) => Number(s.weight)) : [];
+        const sparkSvg = buildMiniSparklineSvg(sparkVals, true);
+
+        return `
+          <article class="split-card ${isReady ? "is-ready" : ""}" data-split-cat="${escapeHtml(sp.filterCat)}" ${lead ? `data-split-lead="${escapeHtml(lead.name)}"` : ""}>
+            <div class="split-card-top">
+              <span class="split-name">${escapeHtml(sp.label)}</span>
+              <span class="split-status ${isReady ? "ready" : ""}">
+                <span class="split-status-dot" aria-hidden="true"></span>
+                ${escapeHtml(statusText)}
+              </span>
+            </div>
+            <div class="split-lead">
+              <span class="split-lead-name">${lead ? escapeHtml(lead.name) : "No lifts yet"}</span>
+              <strong class="split-lead-weight">${lead ? escapeHtml(formatLiftWeight(lead.latest.weight, lead.latest.unit)) : "—"}</strong>
+            </div>
+            <div class="split-card-bottom">
+              ${sparkSvg}
+              <button type="button" class="split-log-btn" data-split-log="${escapeHtml(sp.filterCat)}">Log</button>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+
+    // 2. Body Weight Card + Trend Curve
     const bodyAsc = activeEntriesAsc();
     const bodyWithAvg = computeMovingAverage(bodyAsc, 7);
     const latestBody = bodyWithAvg[bodyWithAvg.length - 1] || null;
@@ -1419,7 +1513,6 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
 
     if (latestBody) {
       dom.ovBodyWeight.textContent = formatWeight(latestBody.weight_kg);
-      dom.ovBodySub.textContent = `7d avg ${formatWeight(latestBody.avg_kg)} · ${formatShortDate(latestBody.entry_date)}`;
       if (prevBody) {
         const diff = Number(latestBody.weight_kg) - Number(prevBody.weight_kg);
         dom.ovBodyDelta.textContent = formatDelta(diff);
@@ -1428,98 +1521,75 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
       } else {
         dom.ovBodyDelta.classList.add("hidden");
       }
+      dom.ovBodySub.textContent = `7-day average ${formatWeight(latestBody.avg_kg)} · ${formatShortDate(latestBody.entry_date)}`;
     } else {
       dom.ovBodyWeight.textContent = "—";
       dom.ovBodyDelta.classList.add("hidden");
-      dom.ovBodySub.textContent = "Tap to log weigh-in";
+      dom.ovBodySub.textContent = "7-day average · no weigh-ins yet";
     }
-
-    // 2. Lifting KPIs
-    const summaries = getExerciseSummaries();
-    const totalLoad = summaries.reduce((acc, s) => acc + Number(s.latest.weight || 0), 0);
-    const roundedTotal = Math.round(totalLoad * 10) / 10;
-    dom.ovTotalLoad.textContent = summaries.length > 0 ? `${roundedTotal.toLocaleString()} kg` : "—";
-    dom.ovLiftsCountSub.textContent = `Across ${summaries.length} ${summaries.length === 1 ? "exercise" : "exercises"}`;
-
-    const sortedByWeight = [...summaries].sort((a, b) => Number(b.latest.weight) - Number(a.latest.weight));
-    const heaviest = sortedByWeight[0] || null;
-    if (heaviest) {
-      dom.ovTopLiftVal.textContent = formatLiftWeight(heaviest.latest.weight, heaviest.latest.unit);
-      dom.ovTopLiftName.textContent = heaviest.name;
-      dom.ovKpiTopBtn.setAttribute("data-exercise", heaviest.name);
-    } else {
-      dom.ovTopLiftVal.textContent = "—";
-      dom.ovTopLiftName.textContent = "No lifts logged";
-      dom.ovKpiTopBtn.removeAttribute("data-exercise");
-    }
-
-    // 3. Strength by Muscle Group Bars
-    const catTotals = new Map();
-    for (const s of summaries) {
-      const cat = s.category || "Other";
-      if (!catTotals.has(cat)) {
-        catTotals.set(cat, { category: cat, total: 0, count: 0, top: s });
-      }
-      const bucket = catTotals.get(cat);
-      bucket.total += Number(s.latest.weight || 0);
-      bucket.count += 1;
-      if (Number(s.latest.weight) > Number(bucket.top.latest.weight)) {
-        bucket.top = s;
-      }
-    }
-
-    const catList = Array.from(catTotals.values()).sort((a, b) => b.total - a.total);
-    const maxCatTotal = catList.length > 0 ? Math.max(...catList.map((c) => c.total), 1) : 1;
-
-    if (catList.length === 0) {
-      dom.ovMuscleBars.innerHTML = `<div class="ov-mini-empty"><p>No lifts logged yet.</p></div>`;
-    } else {
-      dom.ovMuscleBars.innerHTML = catList
-        .map((c) => {
-          const pct = Math.max(6, (c.total / maxCatTotal) * 100);
-          const totalClean = Math.round(c.total * 10) / 10;
-          return `
-            <div class="ov-bar-row" data-ov-cat="${escapeHtml(c.category)}" role="button" tabindex="0">
-              <div class="ov-bar-meta">
-                <span class="ov-bar-label">
-                  <span>${escapeHtml(c.category)}</span>
-                  <span class="ov-bar-sub">${c.count} ${c.count === 1 ? "lift" : "lifts"} · Top: ${escapeHtml(c.top.name)}</span>
-                </span>
-                <span class="ov-bar-val">${totalClean.toLocaleString()} kg</span>
-              </div>
-              <div class="ov-bar-track">
-                <div class="ov-bar-fill" style="width:${pct.toFixed(1)}%"></div>
-              </div>
-            </div>
-          `;
-        })
-        .join("");
-    }
-
-    // 4. Body Weight Pulse Sparkline
     renderOverviewSparkline(bodyWithAvg);
 
-    // 5. Top 6 Working Lifts Leaderboard
-    const topLifts = sortedByWeight.slice(0, 6);
-    const maxLiftWeight = topLifts.length > 0 ? Math.max(...topLifts.map((l) => Number(l.latest.weight)), 1) : 1;
+    // 3. 12-Week Consistency Heatmap (84 days)
+    renderConsistencyHeatmap(today, bodyAsc, activeLiftsAsc());
 
-    if (topLifts.length === 0) {
-      dom.ovTopLiftsList.innerHTML = `<div class="ov-mini-empty"><p>Log lifts to see your top working weights.</p></div>`;
+    // 4. Biggest Movers (30-Day Progress + Mini Sparklines)
+    const cutoffDate = new Date();
+    cutoffDate.setDate(cutoffDate.getDate() - 30);
+    const cutoffISO = `${cutoffDate.getFullYear()}-${String(cutoffDate.getMonth() + 1).padStart(2, "0")}-${String(cutoffDate.getDate()).padStart(2, "0")}`;
+
+    const moverCandidates = summaries.map((s) => {
+      const recentSessions = s.sessions.filter((x) => x.entry_date >= cutoffISO);
+      const baseline = recentSessions.length > 1 ? recentSessions[0] : s.sessions[0];
+      const latest = s.latest;
+      const gain = Number(latest.weight) - Number(baseline.weight);
+      const pct = Number(baseline.weight) > 0 ? (gain / Number(baseline.weight)) * 100 : 0;
+      return {
+        summary: s,
+        gain,
+        pct,
+        sessionCount: s.sessions.length,
+        sparkVals: s.sessions.slice(-8).map((x) => Number(x.weight)),
+      };
+    });
+
+    const gainers = moverCandidates
+      .filter((m) => m.gain > 0.001)
+      .sort((a, b) => b.pct - a.pct || b.gain - a.gain);
+
+    // If user hasn't logged multiple sessions yet, spotlight their key flagship lifts
+    const flagshipOrder = ["bench press", "lat machine", "leg press", "squat", "leg curl"];
+    const fallbackFlagships = moverCandidates
+      .filter((m) => !gainers.includes(m))
+      .sort((a, b) => {
+        const ia = flagshipOrder.indexOf(a.summary.key);
+        const ib = flagshipOrder.indexOf(b.summary.key);
+        if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        return Number(b.summary.latest.weight) - Number(a.summary.latest.weight);
+      });
+
+    const moversToShow = [...gainers, ...fallbackFlagships].slice(0, 4);
+
+    if (moversToShow.length === 0) {
+      dom.ovMoversList.innerHTML = `<div class="ov-mini-empty"><p>Log lifts to track your 30-day movers.</p></div>`;
     } else {
-      dom.ovTopLiftsList.innerHTML = topLifts
-        .map((s) => {
-          const pct = Math.max(8, (Number(s.latest.weight) / maxLiftWeight) * 100);
+      dom.ovMoversList.innerHTML = moversToShow
+        .map((m) => {
+          const s = m.summary;
+          const hasGain = m.gain > 0.001;
+          const deltaLabel = hasGain ? formatLiftDelta(m.gain, s.latest.unit) : formatLiftWeight(s.latest.weight, s.latest.unit);
+          const subRight = hasGain ? `+${m.pct.toFixed(1)}%` : `${s.sessions.length === 1 ? "Baseline" : "Steady"}`;
+          const sparkSvg = buildMiniSparklineSvg(m.sparkVals, hasGain);
+
           return `
-            <div class="ov-bar-row" data-ov-exercise="${escapeHtml(s.name)}" role="button" tabindex="0">
-              <div class="ov-bar-meta">
-                <span class="ov-bar-label">
-                  <span>${escapeHtml(s.name)}</span>
-                  <span class="ov-bar-sub">${escapeHtml(s.category)}</span>
-                </span>
-                <span class="ov-bar-val">${escapeHtml(formatLiftWeight(s.latest.weight, s.latest.unit))}</span>
+            <div class="mover-row" data-ov-exercise="${escapeHtml(s.name)}" role="button" tabindex="0">
+              <div class="mover-info">
+                <span class="mover-name">${escapeHtml(s.name)}</span>
+                <span class="mover-sub">${escapeHtml(s.category)} &middot; ${escapeHtml(formatLiftWeight(s.latest.weight, s.latest.unit))}</span>
               </div>
-              <div class="ov-bar-track">
-                <div class="ov-bar-fill muted" style="width:${pct.toFixed(1)}%"></div>
+              ${sparkSvg}
+              <div class="mover-gain">
+                <span class="mover-delta ${hasGain ? "" : "neutral"}">${escapeHtml(deltaLabel)}</span>
+                <span class="mover-pct">${escapeHtml(subRight)}</span>
               </div>
             </div>
           `;
@@ -1527,51 +1597,81 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
         .join("");
     }
 
-    // 6. Recent Activity (Combined latest lifts & body weights)
-    const recentItems = [
-      ...activeLiftsAsc().map((l) => ({
-        type: "lift",
-        title: l.exercise_name,
-        sub: `${l.category} · ${formatShortDate(l.entry_date)}`,
-        val: formatLiftWeight(l.weight, l.unit),
-        sortKey: `${l.entry_date}|${l.updated_at || l.created_at || ""}`,
-        exercise: l.exercise_name,
-      })),
-      ...bodyAsc.map((b) => ({
-        type: "body",
-        title: "Body Weight",
-        sub: formatShortDate(b.entry_date),
-        val: formatWeight(b.weight_kg),
-        sortKey: `${b.entry_date}|${b.updated_at || b.created_at || ""}`,
-      })),
-    ]
-      .sort((a, b) => b.sortKey.localeCompare(a.sortKey))
-      .slice(0, 6);
+    // 5. Plateau / Push Next Watch
+    const shownKeys = new Set(moversToShow.map((m) => m.summary.key));
+    const plateauCandidate =
+      moverCandidates
+        .filter((m) => m.gain <= 0.001 && !shownKeys.has(m.summary.key))
+        .sort((a, b) => a.summary.latest.entry_date.localeCompare(b.summary.latest.entry_date))[0] ||
+      moverCandidates.find((m) => m.gain <= 0.001) ||
+      null;
 
-    if (recentItems.length === 0) {
-      dom.ovRecentList.innerHTML = `<div class="ov-mini-empty"><p>No activity yet.</p></div>`;
-    } else {
-      dom.ovRecentList.innerHTML = recentItems
-        .map(
-          (item) => `
-          <div class="ov-recent-item" data-ov-recent-type="${item.type}" ${item.exercise ? `data-ov-recent-ex="${escapeHtml(item.exercise)}"` : ""}>
-            <div class="ov-recent-left">
-              <span class="ov-recent-title">${escapeHtml(item.title)}</span>
-              <span class="ov-recent-sub">${escapeHtml(item.sub)}</span>
-            </div>
-            <span class="ov-recent-val">${escapeHtml(item.val)}</span>
+    if (plateauCandidate) {
+      const s = plateauCandidate.summary;
+      dom.ovPlateauBox.setAttribute("data-ov-exercise", s.name);
+      dom.ovPlateauBox.innerHTML = `
+        <div class="plateau-left">
+          <div class="plateau-title-row">
+            <span class="plateau-name">${escapeHtml(s.name)}</span>
+            <span class="plateau-pill">Push next &middot; ${escapeHtml(formatLiftWeight(s.latest.weight, s.latest.unit))}</span>
           </div>
-        `
-        )
-        .join("");
+          <span class="plateau-sub">0 kg change recently &middot; tap to log a bump</span>
+        </div>
+        ${buildMiniSparklineSvg(plateauCandidate.sparkVals, false)}
+      `;
+      dom.ovPlateauBox.classList.remove("hidden");
+    } else {
+      dom.ovPlateauBox.classList.add("hidden");
     }
+  }
+
+  function renderConsistencyHeatmap(todayStr, bodyAsc, liftsAsc) {
+    const countsByDate = new Map();
+    for (const l of liftsAsc) {
+      countsByDate.set(l.entry_date, (countsByDate.get(l.entry_date) || 0) + 1);
+    }
+    for (const b of bodyAsc) {
+      countsByDate.set(b.entry_date, (countsByDate.get(b.entry_date) || 0) + 1);
+    }
+
+    const end = new Date(todayStr + "T00:00:00");
+    // Build 12 columns of 7 days ending today (84 days total)
+    const totalDays = 84;
+    const start = new Date(end);
+    start.setDate(end.getDate() - (totalDays - 1));
+
+    let activeDays = 0;
+    const colsHtml = [];
+    const monthLabels = [];
+
+    for (let col = 0; col < 12; col++) {
+      const cells = [];
+      for (let row = 0; row < 7; row++) {
+        const d = new Date(start);
+        d.setDate(start.getDate() + col * 7 + row);
+        const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const count = countsByDate.get(iso) || 0;
+        if (count > 0) activeDays++;
+        const level = count === 0 ? 0 : count === 1 ? 1 : count <= 3 ? 2 : 3;
+        cells.push(
+          `<span class="heatmap-cell" data-level="${level}" title="${escapeHtml(formatDisplayDate(iso))}: ${count} ${count === 1 ? "log" : "logs"}"></span>`
+        );
+        if (row === 0 && (col === 0 || col === 5 || col === 11)) {
+          monthLabels.push(d.toLocaleDateString(undefined, { month: "short" }));
+        }
+      }
+      colsHtml.push(`<div class="heatmap-col">${cells.join("")}</div>`);
+    }
+
+    dom.ovHeatmapGrid.innerHTML = colsHtml.join("");
+    dom.ovHeatmapMonths.innerHTML = monthLabels.map((m) => `<span>${escapeHtml(m)}</span>`).join("");
+    dom.ovStreakSummary.textContent = `${activeDays} active ${activeDays === 1 ? "day" : "days"}`;
   }
 
   function renderOverviewSparkline(bodyWithAvg) {
     if (bodyWithAvg.length === 0) {
       dom.ovBodySparkline.classList.add("hidden");
       dom.ovBodyEmpty.classList.remove("hidden");
-      dom.ovPulseSubtitle.textContent = "Track your weight over time";
       return;
     }
 
@@ -1579,17 +1679,9 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
     dom.ovBodyEmpty.classList.add("hidden");
 
     const series = bodyWithAvg.slice(-30);
-    const latest = series[series.length - 1];
-    const first = series[0];
-    const diff = Number(latest.weight_kg) - Number(first.weight_kg);
-    dom.ovPulseSubtitle.textContent =
-      series.length > 1
-        ? `Last ${series.length} entries · ${formatDelta(diff)}`
-        : `Logged ${formatDisplayDate(latest.entry_date)}`;
-
     const width = Math.max(dom.ovSparklineWrap.clientWidth || 380, 260);
-    const height = 190;
-    const pad = { top: 18, right: 16, bottom: 26, left: 44 };
+    const height = 145;
+    const pad = { top: 14, right: 14, bottom: 22, left: 40 };
     const plotW = width - pad.left - pad.right;
     const plotH = height - pad.top - pad.bottom;
 
@@ -1615,7 +1707,7 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
     const parts = [];
     parts.push(`<defs>
       <linearGradient id="ovPulseGrad" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="var(--chart-avg)" stop-opacity="0.22"/>
+        <stop offset="0%" stop-color="var(--chart-avg)" stop-opacity="0.18"/>
         <stop offset="100%" stop-color="var(--chart-avg)" stop-opacity="0.0"/>
       </linearGradient>
     </defs>`);
@@ -1624,12 +1716,12 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
       const v = minVal + ((maxVal - minVal) * i) / 2;
       const y = yScale(v);
       parts.push(`<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${width - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1" />`);
-      parts.push(`<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="10.5">${v.toFixed(1)}</text>`);
+      parts.push(`<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="10">${v.toFixed(1)}</text>`);
     }
 
     if (goalVal !== null) {
       const gy = yScale(goalVal);
-      parts.push(`<line x1="${pad.left}" y1="${gy.toFixed(1)}" x2="${width - pad.right}" y2="${gy.toFixed(1)}" stroke="var(--chart-goal)" stroke-width="1.3" stroke-dasharray="4 4" />`);
+      parts.push(`<line x1="${pad.left}" y1="${gy.toFixed(1)}" x2="${width - pad.right}" y2="${gy.toFixed(1)}" stroke="var(--chart-goal)" stroke-width="1.2" stroke-dasharray="4 4" />`);
     }
 
     const pts = series.map((d, i) => ({ x: xScale(i), y: yScale(kgToDisplay(d.avg_kg, unit)) }));
@@ -1637,15 +1729,19 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
       const linePath = buildSmoothPath(pts);
       const areaPath = `${linePath} L${pts[pts.length - 1].x.toFixed(1)},${(pad.top + plotH).toFixed(1)} L${pts[0].x.toFixed(1)},${(pad.top + plotH).toFixed(1)} Z`;
       parts.push(`<path d="${areaPath}" fill="url(#ovPulseGrad)" />`);
-      parts.push(`<path d="${linePath}" fill="none" stroke="var(--chart-avg)" stroke-width="2.5" stroke-linecap="round" />`);
+      parts.push(`<path d="${linePath}" fill="none" stroke="var(--chart-avg)" stroke-width="2.2" stroke-linecap="round" />`);
     }
 
-    const lastPt = pts[pts.length - 1];
-    parts.push(`<circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="4.5" fill="var(--surface)" stroke="var(--chart-avg)" stroke-width="2.5" />`);
+    pts.forEach((p, idx) => {
+      const isLast = idx === pts.length - 1;
+      parts.push(
+        `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${isLast ? 4 : 2.6}" fill="var(--surface)" stroke="var(--chart-avg)" stroke-width="${isLast ? 2.4 : 1.5}" />`
+      );
+    });
 
-    parts.push(`<text x="${pad.left}" y="${height - 5}" text-anchor="start" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="10.5">${escapeHtml(formatShortDate(series[0].entry_date))}</text>`);
+    parts.push(`<text x="${pad.left}" y="${height - 4}" text-anchor="start" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="10">${escapeHtml(formatShortDate(series[0].entry_date))}</text>`);
     if (series.length > 1) {
-      parts.push(`<text x="${width - pad.right}" y="${height - 5}" text-anchor="end" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="10.5">${escapeHtml(formatShortDate(series[series.length - 1].entry_date))}</text>`);
+      parts.push(`<text x="${width - pad.right}" y="${height - 4}" text-anchor="end" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="10">${escapeHtml(formatShortDate(series[series.length - 1].entry_date))}</text>`);
     }
 
     dom.ovBodySparkline.setAttribute("viewBox", `0 0 ${width} ${height}`);
@@ -2009,40 +2105,53 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
   }
 
   // =========================================================================
-  // Simple Name-Based Cloud Sync (Supabase)
+  // Google Sign-In Gate & Supabase Cloud Sync
   // =========================================================================
-  function normalizedProfileKey(name) {
-    return String(name || "").trim().toLowerCase();
+  function getAuthEmailKey() {
+    return (state.session?.user?.email || "").trim().toLowerCase();
+  }
+
+  function getDisplayName() {
+    const user = state.session?.user;
+    if (!user) return "";
+    const meta = user.user_metadata || {};
+    const full = meta.full_name || meta.name || "";
+    if (full) return full.split(" ")[0];
+    return (user.email || "").split("@")[0];
+  }
+
+  function updateAuthGate() {
+    const signedIn = Boolean(state.session?.user);
+    dom.authGate.classList.toggle("hidden", signedIn);
+    dom.appShell.classList.toggle("hidden", !signedIn);
+    if (signedIn) {
+      state.profileName = getDisplayName();
+      setMode(state.mode);
+    }
   }
 
   function renderSyncStatus() {
     const pill = dom.openSyncBtn;
     pill.setAttribute("data-state", state.syncState);
+    const displayName = getDisplayName();
+    const email = state.session?.user?.email || "";
 
-    if (state.profileName && state.syncState === "synced") {
-      dom.syncStatusLabel.textContent = `Synced · ${state.profileName}`;
-      dom.formModeHint.textContent = `Auto-syncing as ${state.profileName}`;
+    if (state.session?.user && state.syncState === "synced") {
+      dom.syncStatusLabel.textContent = `Synced · ${displayName}`;
+      dom.formModeHint.textContent = `Synced as ${email}`;
     } else if (state.syncState === "syncing") {
       dom.syncStatusLabel.textContent = "Syncing...";
     } else if (state.syncState === "error") {
       dom.syncStatusLabel.textContent = "Sync error";
       dom.formModeHint.textContent = "Sync error — click Sync error in top bar for details";
-    } else if (state.profileName) {
-      dom.syncStatusLabel.textContent = state.profileName;
-      dom.formModeHint.textContent = `Signed in as ${state.profileName}`;
+    } else if (state.session?.user) {
+      dom.syncStatusLabel.textContent = displayName;
+      dom.formModeHint.textContent = `Signed in as ${email}`;
     } else {
-      dom.syncStatusLabel.textContent = "Cloud Sync";
-      dom.formModeHint.textContent = "Saved locally — click Cloud Sync to sync across devices";
+      dom.syncStatusLabel.textContent = "Not signed in";
     }
 
-    if (state.profileName) {
-      dom.profileLoginForm.classList.add("hidden");
-      dom.profileSignedIn.classList.remove("hidden");
-      dom.profileNameDisplay.textContent = state.profileName;
-    } else {
-      dom.profileLoginForm.classList.remove("hidden");
-      dom.profileSignedIn.classList.add("hidden");
-    }
+    dom.profileNameDisplay.textContent = email || displayName;
 
     if (state.lastSyncedAt) {
       dom.syncLastTime.textContent = `Last synced ${state.lastSyncedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
@@ -2052,37 +2161,51 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
   }
 
   async function initSupabaseFromConfig() {
-    const savedName = (localStorage.getItem(STORAGE_KEYS.PROFILE) || "").trim();
-    state.profileName = savedName;
-
     const cfg = window.WEIGHTLOG_CONFIG || {};
     const url = (cfg.supabaseUrl || "").trim();
     const anonKey = (cfg.supabaseAnonKey || "").trim();
 
     if (!url || !anonKey || !window.supabase || typeof window.supabase.createClient !== "function") {
-      state.supabaseClient = null;
-      state.syncState = "local";
-      renderSyncStatus();
+      dom.authGateError.textContent = "Supabase is not configured in config.js.";
+      dom.authGateError.classList.remove("hidden");
+      dom.googleSigninBtn.disabled = true;
       return;
     }
 
+    dom.authGateStatus.classList.remove("hidden");
+
     try {
       state.supabaseClient = window.supabase.createClient(url, anonKey);
-      if (state.profileName) {
-        await syncWithSupabase();
-      } else {
-        state.syncState = "local";
+      const { data, error } = await state.supabaseClient.auth.getSession();
+      if (error) throw error;
+      state.session = data.session || null;
+      dom.authGateStatus.classList.add("hidden");
+      updateAuthGate();
+      renderSyncStatus();
+
+      state.supabaseClient.auth.onAuthStateChange((_event, session) => {
+        const prevUid = state.session?.user?.id || null;
+        state.session = session || null;
+        updateAuthGate();
         renderSyncStatus();
+        if (session?.user && session.user.id !== prevUid) {
+          syncWithSupabase();
+        }
+      });
+
+      if (state.session?.user) {
+        await syncWithSupabase();
       }
     } catch (err) {
-      console.error("Supabase init error:", err);
-      state.syncState = "error";
-      renderSyncStatus();
+      console.error("Supabase auth init error:", err);
+      dom.authGateStatus.classList.add("hidden");
+      dom.authGateError.textContent = err?.message || "Could not initialize Google Sign-In.";
+      dom.authGateError.classList.remove("hidden");
     }
   }
 
   function scheduleCloudSync() {
-    if (!state.supabaseClient || !state.profileName) return;
+    if (!state.supabaseClient || !state.session?.user) return;
     clearTimeout(syncDebounceTimer);
     syncDebounceTimer = setTimeout(() => {
       syncWithSupabase();
@@ -2119,9 +2242,11 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
   }
 
   async function syncWithSupabase() {
-    if (!state.supabaseClient || !state.profileName) return;
+    if (!state.supabaseClient || !state.session?.user) return;
 
-    const profileKey = normalizedProfileKey(state.profileName);
+    const profileKey = getAuthEmailKey();
+    if (!profileKey) return;
+
     state.syncState = "syncing";
     dom.syncFeedback.textContent = "Syncing...";
     renderSyncStatus();
@@ -2174,7 +2299,7 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
         exercise_name: r.exercise_name,
         category: r.category || "Other",
         weight: Number(r.weight),
-        unit: r.unit || "kg",
+        unit: r.unit === "lbs" ? "lbs" : "kg",
         reps_sets: r.reps_sets || "",
         entry_date: r.entry_date,
         note: r.note || "",
@@ -2190,7 +2315,7 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
           exercise_name: l.exercise_name,
           category: l.category || "Other",
           weight: Number(l.weight),
-          unit: l.unit || "kg",
+          unit: l.unit === "lbs" ? "lbs" : "kg",
           reps_sets: l.reps_sets || "",
           entry_date: l.entry_date,
           note: l.note || "",
@@ -2267,12 +2392,33 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
   // Event Bindings
   // =========================================================================
   function bindEvents() {
+    // Google Sign-In Gate button
+    dom.googleSigninBtn.addEventListener("click", async () => {
+      if (!state.supabaseClient) return;
+      dom.authGateError.classList.add("hidden");
+      dom.googleSigninBtn.disabled = true;
+      dom.googleSigninLabel.textContent = "Redirecting to Google...";
+      try {
+        const redirectTo = window.location.origin + window.location.pathname;
+        const { error } = await state.supabaseClient.auth.signInWithOAuth({
+          provider: "google",
+          options: { redirectTo },
+        });
+        if (error) throw error;
+      } catch (err) {
+        dom.googleSigninBtn.disabled = false;
+        dom.googleSigninLabel.textContent = "Continue with Google";
+        dom.authGateError.textContent = err?.message || "Google Sign-In failed. Enable the Google provider in Supabase Authentication.";
+        dom.authGateError.classList.remove("hidden");
+      }
+    });
+
     // Primary Mode Tabs
     dom.tabModeOverview.addEventListener("click", () => setMode("overview"));
     dom.tabModeLifting.addEventListener("click", () => setMode("lifting"));
     dom.tabModeBody.addEventListener("click", () => setMode("body"));
 
-    // Overview Quick Actions & Interactive Drill-downs
+    // Overview Quick Actions & Interactive Drill-downs (Option C)
     dom.ovLogLiftBtn.addEventListener("click", () => {
       setMode("lifting");
       dom.liftExerciseInput.focus();
@@ -2287,48 +2433,49 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
     dom.ovLogWeightBtn.addEventListener("click", openBodyLog);
     dom.ovEmptyWeightBtn.addEventListener("click", openBodyLog);
     dom.ovOpenBodyBtn.addEventListener("click", () => setMode("body"));
-    dom.ovKpiBodyBtn.addEventListener("click", () => setMode("body"));
-
     dom.ovOpenLiftsBtn.addEventListener("click", () => setMode("lifting"));
-    dom.ovKpiLoadBtn.addEventListener("click", () => setMode("lifting"));
 
-    dom.ovKpiTopBtn.addEventListener("click", () => {
-      const ex = dom.ovKpiTopBtn.getAttribute("data-exercise");
-      if (ex) state.selectedExercise = ex;
-      setMode("lifting");
-    });
-
-    dom.ovMuscleBars.addEventListener("click", (e) => {
-      const row = e.target.closest("[data-ov-cat]");
-      if (!row) return;
-      const cat = row.getAttribute("data-ov-cat");
+    dom.ovSplitGrid.addEventListener("click", (e) => {
+      const logBtn = e.target.closest("[data-split-log]");
+      const card = e.target.closest(".split-card");
+      if (!card) return;
+      const cat = (logBtn ? logBtn.getAttribute("data-split-log") : card.getAttribute("data-split-cat")) || "All";
       state.liftCategoryFilter = cat;
       document.querySelectorAll(".cat-filter-btn").forEach((b) => {
         b.classList.toggle("active", b.getAttribute("data-cat") === cat);
       });
       renderLiftsBoard();
       setMode("lifting");
+      if (logBtn) {
+        const lead = card.getAttribute("data-split-lead");
+        if (lead) prefillLiftFormForExercise(lead);
+      } else {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
     });
 
-    dom.ovTopLiftsList.addEventListener("click", (e) => {
-      const row = e.target.closest("[data-ov-exercise]");
-      if (!row) return;
-      state.selectedExercise = row.getAttribute("data-ov-exercise");
+    const openExerciseFromOverview = (exName) => {
+      if (!exName) return;
+      state.liftCategoryFilter = "All";
+      document.querySelectorAll(".cat-filter-btn").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-cat") === "All");
+      });
+      state.selectedExercise = exName;
       renderLiftsBoard();
       setMode("lifting");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+
+    dom.ovMoversList.addEventListener("click", (e) => {
+      const row = e.target.closest("[data-ov-exercise]");
+      if (row) openExerciseFromOverview(row.getAttribute("data-ov-exercise"));
     });
 
-    dom.ovRecentList.addEventListener("click", (e) => {
-      const row = e.target.closest("[data-ov-recent-type]");
-      if (!row) return;
-      const type = row.getAttribute("data-ov-recent-type");
-      if (type === "body") {
-        setMode("body");
-      } else {
-        const ex = row.getAttribute("data-ov-recent-ex");
-        if (ex) state.selectedExercise = ex;
-        renderLiftsBoard();
-        setMode("lifting");
+    dom.ovPlateauBox.addEventListener("click", () => {
+      const ex = dom.ovPlateauBox.getAttribute("data-ov-exercise");
+      if (ex) {
+        openExerciseFromOverview(ex);
+        prefillLiftFormForExercise(ex);
       }
     });
 
@@ -2523,43 +2670,22 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
     dom.importDefaultUnit.addEventListener("change", updateImportPreview);
     dom.confirmImportBtn.addEventListener("click", confirmImport);
 
-    // Sync Modal (Simple Name Login)
+    // Account & Sync Modal
     dom.openSyncBtn.addEventListener("click", () => {
-      dom.syncErrorMsg.classList.add("hidden");
       openModal("sync-modal");
-      if (!state.profileName) dom.profileNameInput.focus();
     });
 
-    dom.profileLoginForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      dom.syncErrorMsg.classList.add("hidden");
-      const name = dom.profileNameInput.value.trim();
-      if (!name) return;
-
-      if (!state.supabaseClient) {
-        dom.syncErrorMsg.textContent = "Supabase is not configured in config.js.";
-        dom.syncErrorMsg.classList.remove("hidden");
-        return;
+    dom.signoutBtn.addEventListener("click", async () => {
+      closeModal("sync-modal");
+      if (state.supabaseClient) {
+        await state.supabaseClient.auth.signOut();
       }
-
-      state.profileName = name;
-      localStorage.setItem(STORAGE_KEYS.PROFILE, name);
-      dom.profileNameInput.value = "";
-      await syncWithSupabase();
-      if (state.syncState === "synced") {
-        closeModal("sync-modal");
-        showToast(`Synced as ${name}`);
-      }
-    });
-
-    dom.signoutBtn.addEventListener("click", () => {
+      state.session = null;
       state.profileName = "";
       state.syncState = "local";
       state.lastSyncedAt = null;
-      localStorage.removeItem(STORAGE_KEYS.PROFILE);
-      dom.syncFeedback.textContent = "";
+      updateAuthGate();
       renderSyncStatus();
-      dom.profileNameInput.focus();
     });
 
     dom.manualSyncBtn.addEventListener("click", () => {

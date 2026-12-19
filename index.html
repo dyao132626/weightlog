@@ -25,7 +25,34 @@
   <script src="./app.js" defer></script>
 </head>
 <body>
-  <div class="app-shell">
+  <!-- Google Sign-In Gate (shown until authenticated) -->
+  <div id="auth-gate" class="auth-gate">
+    <div class="auth-gate-card">
+      <div class="brand-mark auth-gate-logo" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 17l6-6 4 4 8-8" />
+          <path d="M17 7h4v4" />
+        </svg>
+      </div>
+      <h1 class="auth-gate-title">WeightLog</h1>
+      <p class="auth-gate-subtitle">Sign in with Google to access your lifting &amp; body weight journal.</p>
+
+      <button type="button" id="google-signin-btn" class="google-btn">
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/>
+          <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/>
+          <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/>
+        </svg>
+        <span id="google-signin-label">Continue with Google</span>
+      </button>
+
+      <p id="auth-gate-error" class="auth-message error hidden" role="alert"></p>
+      <p id="auth-gate-status" class="muted-hint hidden">Checking session...</p>
+    </div>
+  </div>
+
+  <div id="app-shell" class="app-shell hidden">
     <!-- Header -->
     <header class="topbar">
       <div class="brand">
@@ -105,101 +132,69 @@
     </nav>
 
     <!-- =================================================================== -->
-    <!-- VIEW 0: MINIMALISTIC OVERVIEW                                       -->
+    <!-- VIEW 0: GYM COCKPIT OVERVIEW (OPTION C + SPARKLINES)                -->
     <!-- =================================================================== -->
     <main id="view-overview" class="main-content" role="tabpanel" aria-labelledby="tab-mode-overview">
-      <!-- Editorial Hero -->
-      <section class="card overview-hero">
-        <div class="overview-hero-top">
-          <div>
-            <p id="overview-date" class="overview-eyebrow"></p>
-            <h2 id="overview-greeting" class="overview-headline">Your Training Snapshot</h2>
+      <!-- Top Band: Split Readiness -->
+      <section class="split-section" aria-labelledby="ov-split-heading">
+        <div class="split-section-head">
+          <div class="split-head-left">
+            <h2 id="ov-split-heading" class="eyebrow-heading">Split Readiness</h2>
+            <span id="overview-date" class="muted-mono"></span>
           </div>
           <div class="overview-quick-actions">
-            <button type="button" id="ov-log-lift-btn" class="btn btn-primary">+ Log Lift</button>
-            <button type="button" id="ov-log-weight-btn" class="btn btn-secondary">+ Log Weight</button>
+            <button type="button" id="ov-log-lift-btn" class="btn btn-secondary btn-sm">+ Log Lift</button>
+            <button type="button" id="ov-log-weight-btn" class="btn btn-ghost btn-sm">+ Log Weight</button>
           </div>
         </div>
-
-        <div class="overview-kpi-row">
-          <div class="ov-kpi" id="ov-kpi-body-btn" role="button" tabindex="0">
-            <span class="metric-label">Body Weight</span>
-            <div class="ov-kpi-val-row">
-              <strong id="ov-body-weight" class="ov-kpi-value">—</strong>
-              <span id="ov-body-delta" class="delta-badge neutral hidden"></span>
-            </div>
-            <span id="ov-body-sub" class="metric-sub">Tap to log weigh-in</span>
-          </div>
-
-          <div class="ov-kpi" id="ov-kpi-load-btn" role="button" tabindex="0">
-            <span class="metric-label">Total Working Load</span>
-            <div class="ov-kpi-val-row">
-              <strong id="ov-total-load" class="ov-kpi-value">—</strong>
-            </div>
-            <span id="ov-lifts-count-sub" class="metric-sub">Across 0 exercises</span>
-          </div>
-
-          <div class="ov-kpi" id="ov-kpi-top-btn" role="button" tabindex="0">
-            <span class="metric-label">Heaviest Lift</span>
-            <div class="ov-kpi-val-row">
-              <strong id="ov-top-lift-val" class="ov-kpi-value">—</strong>
-            </div>
-            <span id="ov-top-lift-name" class="metric-sub">—</span>
-          </div>
-        </div>
+        <div id="ov-split-grid" class="split-grid"></div>
       </section>
 
-      <!-- Two-Column Visual Grid: Muscle Balance + Body Weight Pulse -->
+      <!-- Main Band: Body Weight + Consistency (Left) & Biggest Movers (Right) -->
       <div class="overview-grid">
-        <section class="card ov-panel" aria-labelledby="ov-balance-heading">
+        <section class="card ov-panel ov-body-card" aria-labelledby="ov-bw-heading">
           <div class="ov-panel-head">
             <div>
-              <h2 id="ov-balance-heading" class="card-title">Strength by Muscle Group</h2>
-              <p class="card-subtitle">Combined working load · click a group to filter</p>
-            </div>
-          </div>
-          <div id="ov-muscle-bars" class="ov-bars-list"></div>
-        </section>
-
-        <section class="card ov-panel" aria-labelledby="ov-pulse-heading">
-          <div class="ov-panel-head">
-            <div>
-              <h2 id="ov-pulse-heading" class="card-title">Body Weight Pulse</h2>
-              <p id="ov-pulse-subtitle" class="card-subtitle">7-day smoothed trend</p>
+              <h2 id="ov-bw-heading" class="card-title">Body Weight</h2>
+              <div class="ov-bw-hero">
+                <strong id="ov-body-weight" class="ov-bw-figure">—</strong>
+                <span id="ov-body-delta" class="delta-badge neutral hidden"></span>
+              </div>
+              <p id="ov-body-sub" class="card-subtitle">7-day average</p>
             </div>
             <button type="button" id="ov-open-body-btn" class="text-link-btn">Open chart &rarr;</button>
           </div>
+
           <div id="ov-sparkline-wrap" class="ov-sparkline-wrap">
-            <svg id="ov-body-sparkline" class="ov-sparkline-svg" role="img" aria-label="Body weight sparkline"></svg>
+            <svg id="ov-body-sparkline" class="ov-sparkline-svg" role="img" aria-label="Body weight trend curve"></svg>
             <div id="ov-body-empty" class="ov-mini-empty hidden">
               <p>No weigh-ins logged yet.</p>
               <button type="button" id="ov-empty-weight-btn" class="btn btn-secondary btn-sm">Log first weight</button>
             </div>
           </div>
-        </section>
-      </div>
 
-      <!-- Bottom Grid: Top Lifts Ranking + Recent Activity -->
-      <div class="overview-grid">
-        <section class="card ov-panel" aria-labelledby="ov-top-lifts-heading">
-          <div class="ov-panel-head">
-            <div>
-              <h2 id="ov-top-lifts-heading" class="card-title">Top Working Lifts</h2>
-              <p class="card-subtitle">Heaviest numbers · tap any lift for progression</p>
+          <div class="ov-heatmap-block">
+            <div class="ov-heatmap-head">
+              <span class="ov-heatmap-title">Consistency &middot; Past 12 Weeks</span>
+              <span id="ov-streak-summary" class="muted-mono">0 active days</span>
             </div>
-            <button type="button" id="ov-open-lifts-btn" class="text-link-btn">View all &rarr;</button>
+            <div id="ov-heatmap-grid" class="heatmap-grid" aria-label="12-week workout consistency heatmap"></div>
+            <div id="ov-heatmap-months" class="heatmap-months"></div>
           </div>
-          <div id="ov-top-lifts-list" class="ov-bars-list"></div>
         </section>
 
-        <section class="card ov-panel" aria-labelledby="ov-recent-heading">
+        <section class="card ov-panel ov-movers-card" aria-labelledby="ov-movers-heading">
           <div class="ov-panel-head">
             <div>
-              <h2 id="ov-recent-heading" class="card-title">Recent Updates</h2>
-              <p class="card-subtitle">Latest logged activity</p>
+              <h2 id="ov-movers-heading" class="card-title">Biggest Movers</h2>
+              <p class="card-subtitle">30-day progress &amp; mini trendlines</p>
             </div>
+            <button type="button" id="ov-open-lifts-btn" class="text-link-btn">All lifts &rarr;</button>
           </div>
-          <div id="ov-recent-list" class="ov-recent-list"></div>
+
+          <div id="ov-movers-list" class="movers-list"></div>
+
+          <div id="ov-plateau-box" class="plateau-row hidden" role="button" tabindex="0"></div>
         </section>
       </div>
     </main>
@@ -609,52 +604,34 @@
     </div>
   </div>
 
-  <!-- Modal: Simple Cloud Sync -->
+  <!-- Modal: Account & Cloud Sync -->
   <div id="sync-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
     <div class="modal modal-sm">
       <div class="modal-header">
         <div>
-          <h2 id="sync-modal-title" class="modal-title">Cloud Sync</h2>
-          <p class="modal-subtitle">Use the same name on any device to sync your weights.</p>
+          <h2 id="sync-modal-title" class="modal-title">Account &amp; Sync</h2>
+          <p class="modal-subtitle">Signed in with Google &middot; synced via Supabase.</p>
         </div>
         <button type="button" class="icon-btn modal-close" data-close="sync-modal" aria-label="Close">&times;</button>
       </div>
 
       <div class="modal-body">
-        <!-- Signed out (enter name) -->
-        <form id="profile-login-form" class="stack-sm">
-          <div class="field">
-            <label for="profile-name-input">Your Name</label>
-            <input
-              type="text"
-              id="profile-name-input"
-              placeholder="e.g. David"
-              maxlength="40"
-              required
-              autocomplete="name"
-            />
-          </div>
-          <p id="sync-error-msg" class="auth-message error hidden" role="alert"></p>
-          <button type="submit" id="profile-login-btn" class="btn btn-primary">Start Syncing</button>
-        </form>
-
-        <!-- Signed in view -->
-        <div id="profile-signed-in" class="hidden stack-sm">
+        <div id="profile-signed-in" class="stack-sm">
           <div class="account-box">
             <div>
               <p class="account-email" id="profile-name-display"></p>
               <p class="muted-hint" id="sync-last-time">Auto-sync is on</p>
             </div>
-            <button type="button" id="signout-btn" class="btn btn-ghost btn-sm">Switch</button>
+            <button type="button" id="signout-btn" class="btn btn-ghost btn-sm">Sign Out</button>
           </div>
           <p id="sync-feedback" class="muted-hint"></p>
           <button type="button" id="manual-sync-btn" class="btn btn-primary">Sync Now</button>
         </div>
 
         <details class="sql-details">
-          <summary>First-time Supabase SQL setup</summary>
+          <summary>Supabase SQL setup</summary>
           <p class="field-help">
-            Run <code>supabase/schema.sql</code> once in your Supabase <strong>SQL Editor</strong>.
+            Run <code>supabase/schema.sql</code> in your Supabase <strong>SQL Editor</strong>.
           </p>
           <div class="sql-actions">
             <button type="button" id="copy-sql-btn" class="btn btn-ghost btn-sm">Copy SQL</button>
