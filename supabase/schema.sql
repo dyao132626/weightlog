@@ -45,7 +45,13 @@ create table if not exists public.personal_preferences (
   updated_at timestamptz not null default now()
 );
 
--- 4. Enable RLS with open anon policies for personal name-based sync
+-- 4. Grant table permissions for anon/authenticated roles (required for publishable keys)
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table public.personal_weight_entries to anon, authenticated;
+grant select, insert, update, delete on table public.personal_lift_entries to anon, authenticated;
+grant select, insert, update, delete on table public.personal_preferences to anon, authenticated;
+
+-- 5. Enable RLS with open anon policies for personal name-based sync
 alter table public.personal_weight_entries enable row level security;
 alter table public.personal_lift_entries enable row level security;
 alter table public.personal_preferences enable row level security;
@@ -53,17 +59,20 @@ alter table public.personal_preferences enable row level security;
 drop policy if exists "Allow personal weight sync" on public.personal_weight_entries;
 create policy "Allow personal weight sync"
   on public.personal_weight_entries for all
+  to anon, authenticated
   using (true)
   with check (true);
 
 drop policy if exists "Allow personal lift sync" on public.personal_lift_entries;
 create policy "Allow personal lift sync"
   on public.personal_lift_entries for all
+  to anon, authenticated
   using (true)
   with check (true);
 
 drop policy if exists "Allow personal preferences sync" on public.personal_preferences;
 create policy "Allow personal preferences sync"
   on public.personal_preferences for all
+  to anon, authenticated
   using (true)
   with check (true);

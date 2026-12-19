@@ -77,16 +77,21 @@ create table if not exists public.personal_preferences (
   updated_at timestamptz not null default now()
 );
 
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table public.personal_weight_entries to anon, authenticated;
+grant select, insert, update, delete on table public.personal_lift_entries to anon, authenticated;
+grant select, insert, update, delete on table public.personal_preferences to anon, authenticated;
+
 alter table public.personal_weight_entries enable row level security;
 alter table public.personal_lift_entries enable row level security;
 alter table public.personal_preferences enable row level security;
 
 drop policy if exists "Allow personal weight sync" on public.personal_weight_entries;
-create policy "Allow personal weight sync" on public.personal_weight_entries for all using (true) with check (true);
+create policy "Allow personal weight sync" on public.personal_weight_entries for all to anon, authenticated using (true) with check (true);
 drop policy if exists "Allow personal lift sync" on public.personal_lift_entries;
-create policy "Allow personal lift sync" on public.personal_lift_entries for all using (true) with check (true);
+create policy "Allow personal lift sync" on public.personal_lift_entries for all to anon, authenticated using (true) with check (true);
 drop policy if exists "Allow personal preferences sync" on public.personal_preferences;
-create policy "Allow personal preferences sync" on public.personal_preferences for all using (true) with check (true);`;
+create policy "Allow personal preferences sync" on public.personal_preferences for all to anon, authenticated using (true) with check (true);`;
 
   // =========================================================================
   // Application State
@@ -1738,6 +1743,7 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
       dom.syncStatusLabel.textContent = "Syncing...";
     } else if (state.syncState === "error") {
       dom.syncStatusLabel.textContent = "Sync error";
+      dom.formModeHint.textContent = "Sync error — click Sync error in top bar for details";
     } else if (state.profileName) {
       dom.syncStatusLabel.textContent = state.profileName;
       dom.formModeHint.textContent = `Signed in as ${state.profileName}`;
