@@ -2071,18 +2071,24 @@ create policy "Users can update own preferences" on public.user_preferences for 
       applyTheme(curr === "dark" ? "light" : "dark");
     });
 
-    // Lifting form & auto-category
-    dom.liftExerciseInput.addEventListener("blur", () => {
+    // Lifting form & auto-category (fires immediately on dropdown selection)
+    const syncExerciseMeta = (allowOtherFallback) => {
       const val = dom.liftExerciseInput.value.trim();
       if (!val || state.editingLiftId) return;
       const existing = getExerciseSummaries().find((s) => s.key === val.toLowerCase());
       if (existing) {
-        dom.liftCategorySelect.value = existing.category;
+        dom.liftCategorySelect.value = existing.category || "Other";
         dom.liftUnitSelect.value = existing.latest.unit || "kg";
       } else {
-        dom.liftCategorySelect.value = guessCategory(val);
+        const guessed = guessCategory(val);
+        if (guessed !== "Other" || allowOtherFallback) {
+          dom.liftCategorySelect.value = guessed;
+        }
       }
-    });
+    };
+    dom.liftExerciseInput.addEventListener("input", () => syncExerciseMeta(false));
+    dom.liftExerciseInput.addEventListener("change", () => syncExerciseMeta(true));
+    dom.liftExerciseInput.addEventListener("blur", () => syncExerciseMeta(true));
     dom.liftForm.addEventListener("submit", handleLiftFormSubmit);
     dom.cancelLiftEditBtn.addEventListener("click", () => {
       resetLiftFormMode();
