@@ -12,7 +12,7 @@
     LIFTS: "weightlog_lifts_v1",
     LIFTS_SEEDED: "weightlog_lifts_seeded_v1",
     PREFS: "weightlog_prefs_v1",
-    SUPABASE: "weightlog_supabase_v1",
+    PROFILE: "weightlog_profile_name_v1",
     THEME: "weightlog_theme_v1",
     MODE: "weightlog_mode_v1",
   };
@@ -41,10 +41,10 @@
     { exercise_name: "Leg Raises", category: "Core", weight: 5, unit: "kg", reps_sets: "", note: "" },
   ];
 
-  const SCHEMA_SQL = `-- Run in Supabase Dashboard -> SQL Editor -> New Query (safe to re-run)
-create table if not exists public.weight_entries (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references auth.users(id) on delete cascade,
+  const SCHEMA_SQL = `-- Run in Supabase Dashboard -> SQL Editor -> New Query
+create table if not exists public.personal_weight_entries (
+  id uuid primary key,
+  profile_name text not null,
   entry_date date not null,
   weight_kg numeric(6, 2) not null check (weight_kg > 0 and weight_kg < 500),
   note text not null default '',
@@ -52,13 +52,11 @@ create table if not exists public.weight_entries (
   updated_at timestamptz not null default now(),
   deleted_at timestamptz
 );
+create index if not exists idx_personal_weight_profile_date on public.personal_weight_entries (profile_name, entry_date desc);
 
-create index if not exists idx_weight_entries_user_date
-  on public.weight_entries (user_id, entry_date desc);
-
-create table if not exists public.lift_entries (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references auth.users(id) on delete cascade,
+create table if not exists public.personal_lift_entries (
+  id uuid primary key,
+  profile_name text not null,
   exercise_name text not null,
   category text not null default 'Other',
   weight numeric(7, 2) not null check (weight >= 0 and weight < 2000),
@@ -70,45 +68,25 @@ create table if not exists public.lift_entries (
   updated_at timestamptz not null default now(),
   deleted_at timestamptz
 );
+create index if not exists idx_personal_lift_profile_exercise on public.personal_lift_entries (profile_name, exercise_name, entry_date desc);
 
-create index if not exists idx_lift_entries_user_exercise
-  on public.lift_entries (user_id, exercise_name, entry_date desc);
-
-create table if not exists public.user_preferences (
-  user_id uuid primary key references auth.users(id) on delete cascade,
+create table if not exists public.personal_preferences (
+  profile_name text primary key,
   unit text not null default 'kg' check (unit in ('kg', 'lbs')),
   goal_weight_kg numeric(6, 2) check (goal_weight_kg is null or (goal_weight_kg > 0 and goal_weight_kg < 500)),
   updated_at timestamptz not null default now()
 );
 
-alter table public.weight_entries enable row level security;
-alter table public.lift_entries enable row level security;
-alter table public.user_preferences enable row level security;
+alter table public.personal_weight_entries enable row level security;
+alter table public.personal_lift_entries enable row level security;
+alter table public.personal_preferences enable row level security;
 
-drop policy if exists "Users can view own weight entries" on public.weight_entries;
-create policy "Users can view own weight entries" on public.weight_entries for select using (auth.uid() = user_id);
-drop policy if exists "Users can insert own weight entries" on public.weight_entries;
-create policy "Users can insert own weight entries" on public.weight_entries for insert with check (auth.uid() = user_id);
-drop policy if exists "Users can update own weight entries" on public.weight_entries;
-create policy "Users can update own weight entries" on public.weight_entries for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
-drop policy if exists "Users can delete own weight entries" on public.weight_entries;
-create policy "Users can delete own weight entries" on public.weight_entries for delete using (auth.uid() = user_id);
-
-drop policy if exists "Users can view own lift entries" on public.lift_entries;
-create policy "Users can view own lift entries" on public.lift_entries for select using (auth.uid() = user_id);
-drop policy if exists "Users can insert own lift entries" on public.lift_entries;
-create policy "Users can insert own lift entries" on public.lift_entries for insert with check (auth.uid() = user_id);
-drop policy if exists "Users can update own lift entries" on public.lift_entries;
-create policy "Users can update own lift entries" on public.lift_entries for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
-drop policy if exists "Users can delete own lift entries" on public.lift_entries;
-create policy "Users can delete own lift entries" on public.lift_entries for delete using (auth.uid() = user_id);
-
-drop policy if exists "Users can view own preferences" on public.user_preferences;
-create policy "Users can view own preferences" on public.user_preferences for select using (auth.uid() = user_id);
-drop policy if exists "Users can insert own preferences" on public.user_preferences;
-create policy "Users can insert own preferences" on public.user_preferences for insert with check (auth.uid() = user_id);
-drop policy if exists "Users can update own preferences" on public.user_preferences;
-create policy "Users can update own preferences" on public.user_preferences for update using (auth.uid() = user_id) with check (auth.uid() = user_id);`;
+drop policy if exists "Allow personal weight sync" on public.personal_weight_entries;
+create policy "Allow personal weight sync" on public.personal_weight_entries for all using (true) with check (true);
+drop policy if exists "Allow personal lift sync" on public.personal_lift_entries;
+create policy "Allow personal lift sync" on public.personal_lift_entries for all using (true) with check (true);
+drop policy if exists "Allow personal preferences sync" on public.personal_preferences;
+create policy "Allow personal preferences sync" on public.personal_preferences for all using (true) with check (true);`;
 
   // =========================================================================
   // Application State
@@ -133,10 +111,9 @@ create policy "Users can update own preferences" on public.user_preferences for 
     editingLiftId: null,
     parsedLiftImports: [],
 
-    // Auth & Sync state
-    authMode: "signin",
+    // Simple Name Sync state
+    profileName: "",
     supabaseClient: null,
-    session: null,
     syncState: "local", // 'local' | 'syncing' | 'synced' | 'error'
     lastSyncedAt: null,
     parsedImports: [],
@@ -263,27 +240,15 @@ create policy "Users can update own preferences" on public.user_preferences for 
     importPreviewList: $("import-preview-list"),
     confirmImportBtn: $("confirm-import-btn"),
 
-    // Sync Modal
+    // Sync Modal (Simple Name Sync)
     syncModal: $("sync-modal"),
-    supabaseConnBadge: $("supabase-conn-badge"),
-    supabaseConfigForm: $("supabase-config-form"),
-    supabaseUrlInput: $("supabase-url-input"),
-    supabaseKeyInput: $("supabase-key-input"),
-    disconnectSupabaseBtn: $("disconnect-supabase-btn"),
-    syncAuthPanel: $("sync-auth-panel"),
+    profileLoginForm: $("profile-login-form"),
+    profileNameInput: $("profile-name-input"),
+    profileLoginBtn: $("profile-login-btn"),
+    syncErrorMsg: $("sync-error-msg"),
+    profileSignedIn: $("profile-signed-in"),
+    profileNameDisplay: $("profile-name-display"),
     syncLastTime: $("sync-last-time"),
-    authSignedOut: $("auth-signed-out"),
-    authSignedIn: $("auth-signed-in"),
-    tabSignin: $("tab-signin"),
-    tabSignup: $("tab-signup"),
-    authForm: $("auth-form"),
-    authEmailInput: $("auth-email-input"),
-    authPasswordInput: $("auth-password-input"),
-    authMessage: $("auth-message"),
-    authSubmitBtn: $("auth-submit-btn"),
-    magicLinkBtn: $("magic-link-btn"),
-    accountEmailDisplay: $("account-email-display"),
-    accountSyncDetail: $("account-sync-detail"),
     signoutBtn: $("signout-btn"),
     manualSyncBtn: $("manual-sync-btn"),
     syncFeedback: $("sync-feedback"),
@@ -1756,86 +1721,65 @@ create policy "Users can update own preferences" on public.user_preferences for 
   }
 
   // =========================================================================
-  // Supabase Client & Two-Way Cloud Sync (Body Weight + Lifting + Prefs)
+  // Simple Name-Based Cloud Sync (Supabase)
   // =========================================================================
+  function normalizedProfileKey(name) {
+    return String(name || "").trim().toLowerCase();
+  }
+
   function renderSyncStatus() {
     const pill = dom.openSyncBtn;
     pill.setAttribute("data-state", state.syncState);
 
-    if (state.syncState === "synced") {
-      dom.syncStatusLabel.textContent = "Cloud synced";
-      dom.formModeHint.textContent = `Synced to Supabase (${state.session?.user?.email || "connected"})`;
+    if (state.profileName && state.syncState === "synced") {
+      dom.syncStatusLabel.textContent = `Synced · ${state.profileName}`;
+      dom.formModeHint.textContent = `Auto-syncing as ${state.profileName}`;
     } else if (state.syncState === "syncing") {
       dom.syncStatusLabel.textContent = "Syncing...";
     } else if (state.syncState === "error") {
       dom.syncStatusLabel.textContent = "Sync error";
-    } else if (state.supabaseClient && !state.session) {
-      dom.syncStatusLabel.textContent = "Sign in to sync";
-      dom.formModeHint.textContent = "Supabase connected — sign in to enable cloud sync";
+    } else if (state.profileName) {
+      dom.syncStatusLabel.textContent = state.profileName;
+      dom.formModeHint.textContent = `Signed in as ${state.profileName}`;
     } else {
-      dom.syncStatusLabel.textContent = "Local only";
-      dom.formModeHint.textContent = "Saved locally — connect Supabase for cloud sync";
+      dom.syncStatusLabel.textContent = "Cloud Sync";
+      dom.formModeHint.textContent = "Saved locally — click Cloud Sync to sync across devices";
     }
 
-    const hasClient = Boolean(state.supabaseClient);
-    dom.supabaseConnBadge.textContent = hasClient ? "Connected" : "Not configured";
-    dom.supabaseConnBadge.classList.toggle("connected", hasClient);
-    dom.disconnectSupabaseBtn.classList.toggle("hidden", !hasClient);
-    dom.syncAuthPanel.classList.toggle("hidden", !hasClient);
-
-    if (state.session?.user) {
-      dom.authSignedOut.classList.add("hidden");
-      dom.authSignedIn.classList.remove("hidden");
-      dom.accountEmailDisplay.textContent = state.session.user.email;
+    if (state.profileName) {
+      dom.profileLoginForm.classList.add("hidden");
+      dom.profileSignedIn.classList.remove("hidden");
+      dom.profileNameDisplay.textContent = state.profileName;
     } else {
-      dom.authSignedOut.classList.remove("hidden");
-      dom.authSignedIn.classList.add("hidden");
+      dom.profileLoginForm.classList.remove("hidden");
+      dom.profileSignedIn.classList.add("hidden");
     }
 
     if (state.lastSyncedAt) {
       dom.syncLastTime.textContent = `Last synced ${state.lastSyncedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
     } else {
-      dom.syncLastTime.textContent = "";
+      dom.syncLastTime.textContent = "Auto-sync is on";
     }
   }
 
   async function initSupabaseFromConfig() {
-    const cfg = getSavedSupabaseConfig();
-    dom.supabaseUrlInput.value = cfg.url;
-    dom.supabaseKeyInput.value = cfg.anonKey;
+    const savedName = (localStorage.getItem(STORAGE_KEYS.PROFILE) || "").trim();
+    state.profileName = savedName;
 
-    if (!cfg.url || !cfg.anonKey) {
+    const cfg = window.WEIGHTLOG_CONFIG || {};
+    const url = (cfg.supabaseUrl || "").trim();
+    const anonKey = (cfg.supabaseAnonKey || "").trim();
+
+    if (!url || !anonKey || !window.supabase || typeof window.supabase.createClient !== "function") {
       state.supabaseClient = null;
-      state.session = null;
       state.syncState = "local";
       renderSyncStatus();
       return;
     }
 
-    if (!window.supabase || typeof window.supabase.createClient !== "function") {
-      state.syncState = "error";
-      renderSyncStatus();
-      return;
-    }
-
     try {
-      state.supabaseClient = window.supabase.createClient(cfg.url, cfg.anonKey);
-      const { data, error } = await state.supabaseClient.auth.getSession();
-      if (error) throw error;
-      state.session = data.session || null;
-
-      state.supabaseClient.auth.onAuthStateChange((_event, session) => {
-        const hadUser = Boolean(state.session?.user);
-        state.session = session || null;
-        if (session?.user && !hadUser) {
-          syncWithSupabase();
-        } else if (!session) {
-          state.syncState = "local";
-          renderSyncStatus();
-        }
-      });
-
-      if (state.session?.user) {
+      state.supabaseClient = window.supabase.createClient(url, anonKey);
+      if (state.profileName) {
         await syncWithSupabase();
       } else {
         state.syncState = "local";
@@ -1849,7 +1793,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
   }
 
   function scheduleCloudSync() {
-    if (!state.supabaseClient || !state.session?.user) return;
+    if (!state.supabaseClient || !state.profileName) return;
     clearTimeout(syncDebounceTimer);
     syncDebounceTimer = setTimeout(() => {
       syncWithSupabase();
@@ -1886,19 +1830,19 @@ create policy "Users can update own preferences" on public.user_preferences for 
   }
 
   async function syncWithSupabase() {
-    if (!state.supabaseClient || !state.session?.user) return;
+    if (!state.supabaseClient || !state.profileName) return;
 
-    const userId = state.session.user.id;
+    const profileKey = normalizedProfileKey(state.profileName);
     state.syncState = "syncing";
-    dom.syncFeedback.textContent = "Syncing with Supabase...";
+    dom.syncFeedback.textContent = "Syncing...";
     renderSyncStatus();
 
     try {
-      // 1. Sync weight_entries
+      // 1. Sync body weight entries
       const { data: remoteEntries, error: fetchErr } = await state.supabaseClient
-        .from("weight_entries")
+        .from("personal_weight_entries")
         .select("*")
-        .eq("user_id", userId);
+        .eq("profile_name", profileKey);
       if (fetchErr) throw fetchErr;
 
       const weightMerge = mergeCollection(state.entries, remoteEntries, (r) => ({
@@ -1914,7 +1858,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
       if (weightMerge.toPush.length > 0) {
         const payload = weightMerge.toPush.map((e) => ({
           id: e.id,
-          user_id: userId,
+          profile_name: profileKey,
           entry_date: e.entry_date,
           weight_kg: Number(e.weight_kg),
           note: e.note || "",
@@ -1923,68 +1867,60 @@ create policy "Users can update own preferences" on public.user_preferences for 
           deleted_at: e.deleted_at || null,
         }));
         const { error: upsertErr } = await state.supabaseClient
-          .from("weight_entries")
+          .from("personal_weight_entries")
           .upsert(payload, { onConflict: "id" });
         if (upsertErr) throw upsertErr;
       }
       state.entries = weightMerge.merged;
 
-      // 2. Sync lift_entries
-      let liftWarning = "";
+      // 2. Sync lifting entries
       const { data: remoteLifts, error: liftFetchErr } = await state.supabaseClient
-        .from("lift_entries")
+        .from("personal_lift_entries")
         .select("*")
-        .eq("user_id", userId);
+        .eq("profile_name", profileKey);
+      if (liftFetchErr) throw liftFetchErr;
 
-      if (liftFetchErr) {
-        if (String(liftFetchErr.message || "").toLowerCase().includes("lift_entries")) {
-          liftWarning = "Body weight synced. Run the updated SQL schema in Supabase to enable lifting sync.";
-        } else {
-          throw liftFetchErr;
-        }
-      } else {
-        const liftMerge = mergeCollection(state.lifts, remoteLifts, (r) => ({
-          id: r.id,
-          exercise_name: r.exercise_name,
-          category: r.category || "Other",
-          weight: Number(r.weight),
-          unit: r.unit || "kg",
-          reps_sets: r.reps_sets || "",
-          entry_date: r.entry_date,
-          note: r.note || "",
-          created_at: r.created_at,
-          updated_at: r.updated_at,
-          deleted_at: r.deleted_at || null,
+      const liftMerge = mergeCollection(state.lifts, remoteLifts, (r) => ({
+        id: r.id,
+        exercise_name: r.exercise_name,
+        category: r.category || "Other",
+        weight: Number(r.weight),
+        unit: r.unit || "kg",
+        reps_sets: r.reps_sets || "",
+        entry_date: r.entry_date,
+        note: r.note || "",
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+        deleted_at: r.deleted_at || null,
+      }));
+
+      if (liftMerge.toPush.length > 0) {
+        const payload = liftMerge.toPush.map((l) => ({
+          id: l.id,
+          profile_name: profileKey,
+          exercise_name: l.exercise_name,
+          category: l.category || "Other",
+          weight: Number(l.weight),
+          unit: l.unit || "kg",
+          reps_sets: l.reps_sets || "",
+          entry_date: l.entry_date,
+          note: l.note || "",
+          created_at: l.created_at || new Date().toISOString(),
+          updated_at: l.updated_at || new Date().toISOString(),
+          deleted_at: l.deleted_at || null,
         }));
-
-        if (liftMerge.toPush.length > 0) {
-          const payload = liftMerge.toPush.map((l) => ({
-            id: l.id,
-            user_id: userId,
-            exercise_name: l.exercise_name,
-            category: l.category || "Other",
-            weight: Number(l.weight),
-            unit: l.unit || "kg",
-            reps_sets: l.reps_sets || "",
-            entry_date: l.entry_date,
-            note: l.note || "",
-            created_at: l.created_at || new Date().toISOString(),
-            updated_at: l.updated_at || new Date().toISOString(),
-            deleted_at: l.deleted_at || null,
-          }));
-          const { error: liftUpsertErr } = await state.supabaseClient
-            .from("lift_entries")
-            .upsert(payload, { onConflict: "id" });
-          if (liftUpsertErr) throw liftUpsertErr;
-        }
-        state.lifts = liftMerge.merged;
+        const { error: liftUpsertErr } = await state.supabaseClient
+          .from("personal_lift_entries")
+          .upsert(payload, { onConflict: "id" });
+        if (liftUpsertErr) throw liftUpsertErr;
       }
+      state.lifts = liftMerge.merged;
 
-      // 3. Sync user_preferences
+      // 3. Sync preferences
       const { data: remotePref, error: prefFetchErr } = await state.supabaseClient
-        .from("user_preferences")
+        .from("personal_preferences")
         .select("*")
-        .eq("user_id", userId)
+        .eq("profile_name", profileKey)
         .maybeSingle();
       if (prefFetchErr) throw prefFetchErr;
 
@@ -1999,36 +1935,30 @@ create policy "Users can update own preferences" on public.user_preferences for 
         const now = state.prefs.updated_at || new Date().toISOString();
         state.prefs.updated_at = now;
         const { error: prefUpsertErr } = await state.supabaseClient
-          .from("user_preferences")
+          .from("personal_preferences")
           .upsert(
             {
-              user_id: userId,
+              profile_name: profileKey,
               unit: state.prefs.unit,
               goal_weight_kg: state.prefs.goal_weight_kg,
               updated_at: now,
             },
-            { onConflict: "user_id" }
+            { onConflict: "profile_name" }
           );
         if (prefUpsertErr) throw prefUpsertErr;
       }
 
       saveLocalData();
-      state.syncState = liftWarning ? "error" : "synced";
+      state.syncState = "synced";
       state.lastSyncedAt = new Date();
-      dom.syncFeedback.textContent = liftWarning || "All body weight & lifting entries synced.";
+      dom.syncFeedback.textContent = "All synced.";
       renderAll();
     } catch (err) {
       console.error("Sync failed:", err);
       state.syncState = "error";
-      dom.syncFeedback.textContent = err?.message || "Sync failed. Check SQL schema & RLS policies.";
+      dom.syncFeedback.textContent = err?.message || "Sync failed. Make sure you ran supabase/schema.sql in Supabase.";
       renderSyncStatus();
     }
-  }
-
-  function showAuthMessage(msg, isError = false) {
-    dom.authMessage.textContent = msg;
-    dom.authMessage.classList.toggle("error", isError);
-    dom.authMessage.classList.remove("hidden");
   }
 
   // =========================================================================
@@ -2243,115 +2173,43 @@ create policy "Users can update own preferences" on public.user_preferences for 
     dom.importDefaultUnit.addEventListener("change", updateImportPreview);
     dom.confirmImportBtn.addEventListener("click", confirmImport);
 
-    // Sync Modal
+    // Sync Modal (Simple Name Login)
     dom.openSyncBtn.addEventListener("click", () => {
-      dom.authMessage.classList.add("hidden");
+      dom.syncErrorMsg.classList.add("hidden");
       openModal("sync-modal");
+      if (!state.profileName) dom.profileNameInput.focus();
     });
 
-    dom.supabaseConfigForm.addEventListener("submit", async (e) => {
+    dom.profileLoginForm.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const url = dom.supabaseUrlInput.value.trim();
-      const anonKey = dom.supabaseKeyInput.value.trim();
-      if (!url || !anonKey) {
-        showToast("Enter both your Supabase Project URL and Anon Key");
+      dom.syncErrorMsg.classList.add("hidden");
+      const name = dom.profileNameInput.value.trim();
+      if (!name) return;
+
+      if (!state.supabaseClient) {
+        dom.syncErrorMsg.textContent = "Supabase is not configured in config.js.";
+        dom.syncErrorMsg.classList.remove("hidden");
         return;
       }
-      localStorage.setItem(STORAGE_KEYS.SUPABASE, JSON.stringify({ url, anonKey }));
-      await initSupabaseFromConfig();
-      showToast("Supabase project connected");
+
+      state.profileName = name;
+      localStorage.setItem(STORAGE_KEYS.PROFILE, name);
+      dom.profileNameInput.value = "";
+      await syncWithSupabase();
+      if (state.syncState === "synced") {
+        closeModal("sync-modal");
+        showToast(`Synced as ${name}`);
+      }
     });
 
-    dom.disconnectSupabaseBtn.addEventListener("click", async () => {
-      if (state.supabaseClient && state.session) {
-        await state.supabaseClient.auth.signOut();
-      }
-      localStorage.removeItem(STORAGE_KEYS.SUPABASE);
-      state.supabaseClient = null;
-      state.session = null;
+    dom.signoutBtn.addEventListener("click", () => {
+      state.profileName = "";
       state.syncState = "local";
       state.lastSyncedAt = null;
-      dom.supabaseUrlInput.value = "";
-      dom.supabaseKeyInput.value = "";
+      localStorage.removeItem(STORAGE_KEYS.PROFILE);
+      dom.syncFeedback.textContent = "";
       renderSyncStatus();
-      showToast("Disconnected from Supabase");
-    });
-
-    [dom.tabSignin, dom.tabSignup].forEach((tab) => {
-      tab.addEventListener("click", () => {
-        state.authMode = tab.getAttribute("data-auth-mode");
-        dom.tabSignin.classList.toggle("active", state.authMode === "signin");
-        dom.tabSignup.classList.toggle("active", state.authMode === "signup");
-        dom.authSubmitBtn.textContent = state.authMode === "signin" ? "Sign In" : "Create Account";
-        dom.authPasswordInput.setAttribute(
-          "autocomplete",
-          state.authMode === "signin" ? "current-password" : "new-password"
-        );
-        dom.authMessage.classList.add("hidden");
-      });
-    });
-
-    dom.authForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      if (!state.supabaseClient) return;
-      const email = dom.authEmailInput.value.trim();
-      const password = dom.authPasswordInput.value;
-      if (!email || !password) return;
-
-      dom.authSubmitBtn.disabled = true;
-      dom.authMessage.classList.add("hidden");
-
-      try {
-        if (state.authMode === "signup") {
-          const { data, error } = await state.supabaseClient.auth.signUp({ email, password });
-          if (error) throw error;
-          if (data.session) {
-            state.session = data.session;
-            await syncWithSupabase();
-            showToast("Account created & synced");
-          } else {
-            showAuthMessage("Check your inbox to confirm your email, then sign in.");
-          }
-        } else {
-          const { data, error } = await state.supabaseClient.auth.signInWithPassword({ email, password });
-          if (error) throw error;
-          state.session = data.session;
-          await syncWithSupabase();
-          showToast("Signed in & synced");
-        }
-      } catch (err) {
-        showAuthMessage(err?.message || "Authentication failed", true);
-      } finally {
-        dom.authSubmitBtn.disabled = false;
-      }
-    });
-
-    dom.magicLinkBtn.addEventListener("click", async () => {
-      if (!state.supabaseClient) return;
-      const email = dom.authEmailInput.value.trim();
-      if (!email) {
-        showAuthMessage("Enter your email address first.", true);
-        return;
-      }
-      try {
-        const { error } = await state.supabaseClient.auth.signInWithOtp({
-          email,
-          options: { emailRedirectTo: window.location.href },
-        });
-        if (error) throw error;
-        showAuthMessage("Magic link sent! Open the link in your email to sign in.");
-      } catch (err) {
-        showAuthMessage(err?.message || "Could not send magic link", true);
-      }
-    });
-
-    dom.signoutBtn.addEventListener("click", async () => {
-      if (!state.supabaseClient) return;
-      await state.supabaseClient.auth.signOut();
-      state.session = null;
-      state.syncState = "local";
-      renderSyncStatus();
-      showToast("Signed out (local entries kept)");
+      dom.profileNameInput.focus();
     });
 
     dom.manualSyncBtn.addEventListener("click", () => {

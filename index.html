@@ -501,104 +501,55 @@
     </div>
   </div>
 
-  <!-- Modal: Supabase Cloud Sync -->
+  <!-- Modal: Simple Cloud Sync -->
   <div id="sync-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
-    <div class="modal modal-lg">
+    <div class="modal modal-sm">
       <div class="modal-header">
         <div>
-          <h2 id="sync-modal-title" class="modal-title">Supabase Cloud Sync</h2>
-          <p class="modal-subtitle">Sync both your body weight and lifting weights across devices.</p>
+          <h2 id="sync-modal-title" class="modal-title">Cloud Sync</h2>
+          <p class="modal-subtitle">Use the same name on any device to sync your weights.</p>
         </div>
         <button type="button" class="icon-btn modal-close" data-close="sync-modal" aria-label="Close">&times;</button>
       </div>
 
-      <div class="modal-body sync-modal-body">
-        <!-- Step 1: Project Connection -->
-        <div class="sync-panel">
-          <div class="sync-panel-head">
-            <h3>1. Project Connection</h3>
-            <span id="supabase-conn-badge" class="status-tag">Not configured</span>
+      <div class="modal-body">
+        <!-- Signed out (enter name) -->
+        <form id="profile-login-form" class="stack-sm">
+          <div class="field">
+            <label for="profile-name-input">Your Name</label>
+            <input
+              type="text"
+              id="profile-name-input"
+              placeholder="e.g. David"
+              maxlength="40"
+              required
+              autocomplete="name"
+            />
           </div>
-          <form id="supabase-config-form" class="stack-sm">
-            <div class="field">
-              <label for="supabase-url-input">Project URL</label>
-              <input
-                type="url"
-                id="supabase-url-input"
-                placeholder="https://your-project-id.supabase.co"
-                autocomplete="off"
-              />
+          <p id="sync-error-msg" class="auth-message error hidden" role="alert"></p>
+          <button type="submit" id="profile-login-btn" class="btn btn-primary">Start Syncing</button>
+        </form>
+
+        <!-- Signed in view -->
+        <div id="profile-signed-in" class="hidden stack-sm">
+          <div class="account-box">
+            <div>
+              <p class="account-email" id="profile-name-display"></p>
+              <p class="muted-hint" id="sync-last-time">Auto-sync is on</p>
             </div>
-            <div class="field">
-              <label for="supabase-key-input">Anon / Publishable Key</label>
-              <input
-                type="text"
-                id="supabase-key-input"
-                placeholder="sb_publishable_..."
-                autocomplete="off"
-              />
-            </div>
-            <div class="row-between">
-              <button type="button" id="disconnect-supabase-btn" class="btn btn-ghost btn-sm hidden">Clear Credentials</button>
-              <button type="submit" id="save-supabase-config-btn" class="btn btn-secondary btn-sm">Connect Project</button>
-            </div>
-          </form>
+            <button type="button" id="signout-btn" class="btn btn-ghost btn-sm">Switch</button>
+          </div>
+          <p id="sync-feedback" class="muted-hint"></p>
+          <button type="button" id="manual-sync-btn" class="btn btn-primary">Sync Now</button>
         </div>
 
-        <!-- Step 2: Account & Sync -->
-        <div id="sync-auth-panel" class="sync-panel hidden">
-          <div class="sync-panel-head">
-            <h3>2. Your Account</h3>
-            <span id="sync-last-time" class="muted-hint"></span>
-          </div>
-
-          <!-- Signed out view -->
-          <div id="auth-signed-out">
-            <div class="auth-tabs" role="tablist">
-              <button type="button" id="tab-signin" class="auth-tab active" data-auth-mode="signin">Sign In</button>
-              <button type="button" id="tab-signup" class="auth-tab" data-auth-mode="signup">Create Account</button>
-            </div>
-            <form id="auth-form" class="stack-sm">
-              <div class="field">
-                <label for="auth-email-input">Email</label>
-                <input type="email" id="auth-email-input" placeholder="you@example.com" required autocomplete="email" />
-              </div>
-              <div class="field">
-                <label for="auth-password-input">Password</label>
-                <input type="password" id="auth-password-input" placeholder="Minimum 6 characters" minlength="6" required autocomplete="current-password" />
-              </div>
-              <p id="auth-message" class="auth-message hidden" role="status"></p>
-              <div class="row-between">
-                <button type="button" id="magic-link-btn" class="text-link-btn">Send magic link instead</button>
-                <button type="submit" id="auth-submit-btn" class="btn btn-primary btn-sm">Sign In</button>
-              </div>
-            </form>
-          </div>
-
-          <!-- Signed in view -->
-          <div id="auth-signed-in" class="hidden stack-sm">
-            <div class="account-box">
-              <div>
-                <p class="account-email" id="account-email-display"></p>
-                <p class="muted-hint" id="account-sync-detail">Automatic cloud sync is active.</p>
-              </div>
-              <button type="button" id="signout-btn" class="btn btn-ghost btn-sm">Sign Out</button>
-            </div>
-            <div class="row-between">
-              <span id="sync-feedback" class="muted-hint"></span>
-              <button type="button" id="manual-sync-btn" class="btn btn-primary btn-sm">Sync Now</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Step 3: SQL Setup Reference -->
         <details class="sql-details">
-          <summary>First time or upgrading? View required SQL schema</summary>
+          <summary>First-time Supabase SQL setup</summary>
           <p class="field-help">
-            Run <code>supabase/schema.sql</code> in your Supabase Dashboard &rarr; <strong>SQL Editor</strong> to create <code>weight_entries</code>, <code>lift_entries</code>, and <code>user_preferences</code> with Row Level Security.
+            Run <code>supabase/schema.sql</code> once in your Supabase <strong>SQL Editor</strong>.
           </p>
           <div class="sql-actions">
-            <button type="button" id="copy-sql-btn" class="btn btn-ghost btn-sm">Copy SQL Schema</button>
+            <button type="button" id="copy-sql-btn" class="btn btn-ghost btn-sm">Copy SQL</button>
           </div>
         </details>
       </div>
