@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WeightLog — Personal Weight Journal &amp; Cloud Sync</title>
+  <meta
+    name="description"
+    content="A calm, personal weight tracking web app with 7-day trendlines, notes import, offline storage, and Supabase cloud sync."
+  />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232b5f47'/%3E%3Cpath d='M7 22l6-6 4 4 8-8M21 12h4v4' fill='none' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js" defer></script>
+  <script src="./config.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 17l6-6 4 4 8-8" />
+            <path d="M17 7h4v4" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">WeightLog</h1>
+          <p class="brand-subtitle">Personal weight journal</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="unit-toggle" role="group" aria-label="Weight unit">
+          <button type="button" id="unit-kg-btn" class="unit-btn active" data-unit="kg">kg</button>
+          <button type="button" id="unit-lbs-btn" class="unit-btn" data-unit="lbs">lbs</button>
+        </div>
+
+        <button type="button" id="open-import-btn" class="btn btn-ghost" title="Paste entries from your notes app">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="12" y1="18" x2="12" y2="12" />
+            <line x1="9" y1="15" x2="15" y2="15" />
+          </svg>
+          <span>Import Notes</span>
+        </button>
+
+        <button type="button" id="open-sync-btn" class="sync-pill" data-state="local" title="Configure Supabase cloud sync">
+          <span class="sync-dot" aria-hidden="true"></span>
+          <span id="sync-status-label">Local only</span>
+        </button>
+
+        <button type="button" id="theme-toggle-btn" class="icon-btn" aria-label="Toggle dark mode" title="Toggle theme">
+          <svg id="theme-icon-moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+          <svg id="theme-icon-sun" class="hidden" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="5" />
+            <line x1="12" y1="1" x2="12" y2="3" />
+            <line x1="12" y1="21" x2="12" y2="23" />
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+            <line x1="1" y1="12" x2="3" y2="12" />
+            <line x1="21" y1="12" x2="23" y2="12" />
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Quick Log Card -->
+      <section class="card log-card" aria-labelledby="quick-log-heading">
+        <div class="section-header-inline">
+          <h2 id="quick-log-heading" class="section-label">Log today's weight</h2>
+          <span id="form-mode-hint" class="muted-hint">Saved locally &amp; synced automatically when connected</span>
+        </div>
+
+        <form id="weight-form" class="log-form" novalidate>
+          <input type="hidden" id="editing-entry-id" value="" />
+
+          <div class="field field-weight">
+            <label for="weight-input">Weight (<span class="unit-label">kg</span>)</label>
+            <div class="input-with-suffix">
+              <input
+                type="number"
+                id="weight-input"
+                name="weight"
+                step="0.1"
+                min="20"
+                max="500"
+                placeholder="75.4"
+                inputmode="decimal"
+                required
+                autocomplete="off"
+              />
+              <span class="input-suffix unit-label">kg</span>
+            </div>
+          </div>
+
+          <div class="field field-date">
+            <label for="date-input">Date</label>
+            <input type="date" id="date-input" name="date" required />
+          </div>
+
+          <div class="field field-note">
+            <label for="note-input">Note <span class="optional-tag">optional</span></label>
+            <input
+              type="text"
+              id="note-input"
+              name="note"
+              maxlength="160"
+              placeholder="e.g. morning fasted, after run..."
+              autocomplete="off"
+            />
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" id="submit-entry-btn" class="btn btn-primary">
+              <span id="submit-btn-text">Log Weight</span>
+            </button>
+            <button type="button" id="cancel-edit-btn" class="btn btn-ghost hidden">Cancel</button>
+          </div>
+        </form>
+        <p id="form-error" class="form-error hidden" role="alert"></p>
+      </section>
+
+      <!-- Summary Strip -->
+      <section class="summary-strip" aria-label="Progress summary">
+        <article class="metric-card">
+          <span class="metric-label">Latest</span>
+          <div class="metric-value-row">
+            <strong id="stat-latest" class="metric-value">—</strong>
+            <span id="stat-latest-delta" class="delta-badge neutral hidden"></span>
+          </div>
+          <span id="stat-latest-date" class="metric-sub">No entries yet</span>
+        </article>
+
+        <article class="metric-card">
+          <span class="metric-label">7-Day Average</span>
+          <div class="metric-value-row">
+            <strong id="stat-avg" class="metric-value">—</strong>
+          </div>
+          <span class="metric-sub">Smooths daily fluctuations</span>
+        </article>
+
+        <article class="metric-card">
+          <span class="metric-label">Total Change</span>
+          <div class="metric-value-row">
+            <strong id="stat-total-change" class="metric-value">—</strong>
+          </div>
+          <span id="stat-start-ref" class="metric-sub">Since first weigh-in</span>
+        </article>
+
+        <article class="metric-card metric-card-goal">
+          <div class="metric-label-row">
+            <span class="metric-label">Goal</span>
+            <button type="button" id="edit-goal-btn" class="text-link-btn">Set goal</button>
+          </div>
+          <div class="metric-value-row">
+            <strong id="stat-goal" class="metric-value">Not set</strong>
+          </div>
+          <div class="goal-progress-wrap hidden" id="goal-progress-wrap">
+            <div class="goal-bar" aria-hidden="true">
+              <div id="goal-bar-fill" class="goal-bar-fill" style="width: 0%"></div>
+            </div>
+            <span id="stat-goal-remaining" class="metric-sub"></span>
+          </div>
+          <span id="stat-goal-empty" class="metric-sub">Track distance to target</span>
+        </article>
+      </section>
+
+      <!-- Trend Chart -->
+      <section class="card chart-card" aria-labelledby="trend-heading">
+        <div class="chart-header">
+          <div>
+            <h2 id="trend-heading" class="card-title">Weight Trend</h2>
+            <p class="card-subtitle">Daily weigh-ins with 7-day moving average</p>
+          </div>
+          <div class="range-pills" role="group" aria-label="Chart time range">
+            <button type="button" class="range-btn" data-range="14">14D</button>
+            <button type="button" class="range-btn active" data-range="30">30D</button>
+            <button type="button" class="range-btn" data-range="90">90D</button>
+            <button type="button" class="range-btn" data-range="all">All</button>
+          </div>
+        </div>
+
+        <div class="chart-legend">
+          <span class="legend-item"><span class="legend-swatch swatch-daily"></span>Daily</span>
+          <span class="legend-item"><span class="legend-swatch swatch-avg"></span>7-day average</span>
+          <span id="legend-goal-item" class="legend-item hidden"><span class="legend-swatch swatch-goal"></span>Goal</span>
+        </div>
+
+        <div id="chart-container" class="chart-container">
+          <div id="chart-empty" class="empty-state">
+            <p class="empty-title">Your trendline will appear here</p>
+            <p class="empty-desc">Log your first weight above, or paste your existing entries using <strong>Import Notes</strong>.</p>
+            <button type="button" id="load-sample-btn" class="btn btn-secondary">Load sample data to preview</button>
+          </div>
+          <svg id="trend-svg" class="trend-svg hidden" role="img" aria-label="Weight progress chart"></svg>
+          <div id="chart-tooltip" class="chart-tooltip hidden" role="status" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <!-- History List -->
+      <section class="card history-card" aria-labelledby="history-heading">
+        <div class="history-header">
+          <div>
+            <h2 id="history-heading" class="card-title">Entries</h2>
+            <p id="entries-count-label" class="card-subtitle">0 weigh-ins logged</p>
+          </div>
+          <div class="history-controls">
+            <div class="search-wrap">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input type="search" id="search-input" placeholder="Filter notes or dates..." aria-label="Filter entries" />
+            </div>
+            <button type="button" id="export-csv-btn" class="btn btn-ghost">Export CSV</button>
+          </div>
+        </div>
+
+        <div id="entries-list" class="entries-list" role="list"></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>Stored privately in your browser. Connect Supabase anytime for encrypted cloud sync across devices.</p>
+    </footer>
+  </div>
+
+  <!-- Modal: Set Goal -->
+  <div id="goal-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="goal-modal-title">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h2 id="goal-modal-title" class="modal-title">Target Weight</h2>
+        <button type="button" class="icon-btn modal-close" data-close="goal-modal" aria-label="Close">&times;</button>
+      </div>
+      <form id="goal-form" class="modal-body">
+        <div class="field">
+          <label for="goal-weight-input">Goal weight (<span class="unit-label">kg</span>)</label>
+          <div class="input-with-suffix">
+            <input type="number" id="goal-weight-input" step="0.1" min="20" max="500" placeholder="72.0" inputmode="decimal" />
+            <span class="input-suffix unit-label">kg</span>
+          </div>
+          <p class="field-help">Leave blank to clear your target weight.</p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="clear-goal-btn" class="btn btn-ghost">Clear</button>
+          <button type="submit" class="btn btn-primary">Save Goal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Import from Notes -->
+  <div id="import-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="import-modal-title">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="import-modal-title" class="modal-title">Import from Notes App</h2>
+          <p class="modal-subtitle">Paste lines straight from Apple Notes, Google Keep, Notion, or CSV.</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="import-modal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <div class="label-row">
+            <label for="notes-paste-input">Paste your weight notes</label>
+            <div class="inline-unit-choice">
+              <span>Default unit if omitted:</span>
+              <select id="import-default-unit" aria-label="Default unit for imported lines">
+                <option value="kg">kg</option>
+                <option value="lbs">lbs</option>
+              </select>
+            </div>
+          </div>
+          <textarea
+            id="notes-paste-input"
+            rows="6"
+            placeholder="Examples:&#10;Dec 12: 81.4 kg - felt good&#10;2026-12-14 80.9 morning fasted&#10;12/16/2026 - 177.8 lbs after run&#10;18 Dec 80.3"
+          ></textarea>
+        </div>
+
+        <div id="import-preview-section" class="import-preview hidden">
+          <div class="preview-header">
+            <span id="import-preview-count" class="preview-count">0 entries recognized</span>
+            <span id="import-skipped-count" class="preview-skipped"></span>
+          </div>
+          <div id="import-preview-list" class="preview-list"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost modal-close" data-close="import-modal">Cancel</button>
+        <button type="button" id="confirm-import-btn" class="btn btn-primary" disabled>Import Entries</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Supabase Cloud Sync -->
+  <div id="sync-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="sync-modal-title" class="modal-title">Supabase Cloud Sync</h2>
+          <p class="modal-subtitle">Sync your personal weight history across devices using your own Supabase project.</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="sync-modal" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="modal-body sync-modal-body">
+        <!-- Step 1: Project Connection -->
+        <div class="sync-panel">
+          <div class="sync-panel-head">
+            <h3>1. Project Connection</h3>
+            <span id="supabase-conn-badge" class="status-tag">Not configured</span>
+          </div>
+          <form id="supabase-config-form" class="stack-sm">
+            <div class="field">
+              <label for="supabase-url-input">Project URL</label>
+              <input
+                type="url"
+                id="supabase-url-input"
+                placeholder="https://your-project-id.supabase.co"
+                autocomplete="off"
+              />
+            </div>
+            <div class="field">
+              <label for="supabase-key-input">Anon / Publishable Key</label>
+              <input
+                type="text"
+                id="supabase-key-input"
+                placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+                autocomplete="off"
+              />
+            </div>
+            <div class="row-between">
+              <button type="button" id="disconnect-supabase-btn" class="btn btn-ghost btn-sm hidden">Clear Credentials</button>
+              <button type="submit" id="save-supabase-config-btn" class="btn btn-secondary btn-sm">Connect Project</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Step 2: Account & Sync -->
+        <div id="sync-auth-panel" class="sync-panel hidden">
+          <div class="sync-panel-head">
+            <h3>2. Your Account</h3>
+            <span id="sync-last-time" class="muted-hint"></span>
+          </div>
+
+          <!-- Signed out view -->
+          <div id="auth-signed-out">
+            <div class="auth-tabs" role="tablist">
+              <button type="button" id="tab-signin" class="auth-tab active" data-auth-mode="signin">Sign In</button>
+              <button type="button" id="tab-signup" class="auth-tab" data-auth-mode="signup">Create Account</button>
+            </div>
+            <form id="auth-form" class="stack-sm">
+              <div class="field">
+                <label for="auth-email-input">Email</label>
+                <input type="email" id="auth-email-input" placeholder="you@example.com" required autocomplete="email" />
+              </div>
+              <div class="field">
+                <label for="auth-password-input">Password</label>
+                <input type="password" id="auth-password-input" placeholder="Minimum 6 characters" minlength="6" required autocomplete="current-password" />
+              </div>
+              <p id="auth-message" class="auth-message hidden" role="status"></p>
+              <div class="row-between">
+                <button type="button" id="magic-link-btn" class="text-link-btn">Send magic link instead</button>
+                <button type="submit" id="auth-submit-btn" class="btn btn-primary btn-sm">Sign In</button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Signed in view -->
+          <div id="auth-signed-in" class="hidden stack-sm">
+            <div class="account-box">
+              <div>
+                <p class="account-email" id="account-email-display"></p>
+                <p class="muted-hint" id="account-sync-detail">Automatic cloud sync is active.</p>
+              </div>
+              <button type="button" id="signout-btn" class="btn btn-ghost btn-sm">Sign Out</button>
+            </div>
+            <div class="row-between">
+              <span id="sync-feedback" class="muted-hint"></span>
+              <button type="button" id="manual-sync-btn" class="btn btn-primary btn-sm">Sync Now</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step 3: SQL Setup Reference -->
+        <details class="sql-details">
+          <summary>First time setting up Supabase? View required SQL schema</summary>
+          <p class="field-help">
+            Run <code>supabase/schema.sql</code> in your Supabase Dashboard &rarr; <strong>SQL Editor</strong> to create the tables and Row Level Security policies.
+          </p>
+          <div class="sql-actions">
+            <button type="button" id="copy-sql-btn" class="btn btn-ghost btn-sm">Copy SQL Schema</button>
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite">
+    <span id="toast-message"></span>
+    <button type="button" id="toast-action-btn" class="toast-action hidden">Undo</button>
+  </div>
+</body>
+</html>
