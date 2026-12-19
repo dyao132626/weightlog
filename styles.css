@@ -391,7 +391,7 @@ body {
 /* Quick Log Form */
 .log-form {
   display: grid;
-  grid-template-columns: 150px 165px 1fr auto;
+  grid-template-columns: minmax(180px, 240px) auto;
   gap: 12px;
   align-items: end;
 }
@@ -1215,17 +1215,9 @@ textarea {
 /* Lifting Form */
 .lift-form {
   display: grid;
-  grid-template-columns: 1.4fr 0.9fr 1fr 0.9fr;
+  grid-template-columns: 1.5fr 0.85fr 1fr auto;
   gap: 12px;
   align-items: end;
-}
-
-.field-lift-date {
-  grid-column: span 1;
-}
-
-.field-lift-note {
-  grid-column: span 2;
 }
 
 .lift-form-actions {

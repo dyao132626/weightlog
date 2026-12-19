@@ -177,9 +177,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
     liftCategorySelect: $("lift-category-select"),
     liftWeightInput: $("lift-weight-input"),
     liftUnitSelect: $("lift-unit-select"),
-    liftRepsInput: $("lift-reps-input"),
-    liftDateInput: $("lift-date-input"),
-    liftNoteInput: $("lift-note-input"),
     submitLiftBtnText: $("submit-lift-btn-text"),
     cancelLiftEditBtn: $("cancel-lift-edit-btn"),
     liftFormError: $("lift-form-error"),
@@ -218,8 +215,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
     weightForm: $("weight-form"),
     editingEntryId: $("editing-entry-id"),
     weightInput: $("weight-input"),
-    dateInput: $("date-input"),
-    noteInput: $("note-input"),
     submitEntryBtn: $("submit-entry-btn"),
     submitBtnText: $("submit-btn-text"),
     cancelEditBtn: $("cancel-edit-btn"),
@@ -835,10 +830,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
       dom.liftCategorySelect.value = found.category || "Other";
       dom.liftWeightInput.value = found.latest.weight;
       dom.liftUnitSelect.value = found.latest.unit || "kg";
-      dom.liftRepsInput.value = found.latest.reps_sets || "";
-      dom.liftNoteInput.value = found.latest.note || "";
     }
-    dom.liftDateInput.value = todayISO();
     dom.liftWeightInput.focus();
     dom.liftWeightInput.select();
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -852,9 +844,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
     const category = dom.liftCategorySelect.value || "Other";
     const weight = parseFloat(dom.liftWeightInput.value);
     const unit = dom.liftUnitSelect.value || "kg";
-    const repsSets = dom.liftRepsInput.value.trim();
-    const entryDate = dom.liftDateInput.value;
-    const note = dom.liftNoteInput.value.trim();
+    const entryDate = todayISO();
 
     if (!exerciseName) {
       dom.liftFormError.textContent = "Please enter an exercise name.";
@@ -863,11 +853,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
     }
     if (Number.isNaN(weight) || weight < 0 || weight > 1500) {
       dom.liftFormError.textContent = "Please enter a valid weight.";
-      dom.liftFormError.classList.remove("hidden");
-      return;
-    }
-    if (!entryDate) {
-      dom.liftFormError.textContent = "Please select a date.";
       dom.liftFormError.classList.remove("hidden");
       return;
     }
@@ -881,9 +866,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
         existing.category = category;
         existing.weight = Math.round(weight * 100) / 100;
         existing.unit = unit;
-        existing.reps_sets = repsSets;
-        existing.entry_date = entryDate;
-        existing.note = note;
         existing.updated_at = now;
         existing.deleted_at = null;
       }
@@ -896,16 +878,14 @@ create policy "Users can update own preferences" on public.user_preferences for 
         category,
         weight: Math.round(weight * 100) / 100,
         unit,
-        reps_sets: repsSets,
+        reps_sets: "",
         entry_date: entryDate,
-        note,
+        note: "",
         created_at: now,
         updated_at: now,
         deleted_at: null,
       });
       dom.liftWeightInput.value = "";
-      dom.liftRepsInput.value = "";
-      dom.liftNoteInput.value = "";
       showToast(`Logged ${exerciseName} — ${formatLiftWeight(weight, unit)}`);
     }
 
@@ -925,9 +905,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
     dom.liftCategorySelect.value = item.category || "Other";
     dom.liftWeightInput.value = item.weight;
     dom.liftUnitSelect.value = item.unit || "kg";
-    dom.liftRepsInput.value = item.reps_sets || "";
-    dom.liftDateInput.value = item.entry_date;
-    dom.liftNoteInput.value = item.note || "";
     dom.submitLiftBtnText.textContent = "Save Changes";
     dom.cancelLiftEditBtn.classList.remove("hidden");
     dom.liftWeightInput.focus();
@@ -1441,13 +1418,8 @@ create policy "Users can update own preferences" on public.user_preferences for 
     dom.formError.classList.add("hidden");
 
     const rawWeight = parseFloat(dom.weightInput.value);
-    const entryDate = dom.dateInput.value;
-    const note = dom.noteInput.value.trim();
+    const entryDate = todayISO();
 
-    if (!entryDate) {
-      showFormError("Please select a date.");
-      return;
-    }
     if (Number.isNaN(rawWeight) || rawWeight <= 0) {
       showFormError("Please enter a valid weight.");
       return;
@@ -1464,9 +1436,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
     if (state.editingId) {
       const existing = state.entries.find((item) => item.id === state.editingId);
       if (existing) {
-        existing.entry_date = entryDate;
         existing.weight_kg = weightKg;
-        existing.note = note;
         existing.updated_at = now;
         existing.deleted_at = null;
       }
@@ -1477,13 +1447,12 @@ create policy "Users can update own preferences" on public.user_preferences for 
         id: generateId(),
         entry_date: entryDate,
         weight_kg: weightKg,
-        note,
+        note: "",
         created_at: now,
         updated_at: now,
         deleted_at: null,
       });
       dom.weightInput.value = "";
-      dom.noteInput.value = "";
       showToast(`Logged ${formatWeight(weightKg)}`);
     }
 
@@ -1503,8 +1472,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
     state.editingId = id;
     dom.editingEntryId.value = id;
     dom.weightInput.value = formatWeight(entry.weight_kg, state.prefs.unit, false);
-    dom.dateInput.value = entry.entry_date;
-    dom.noteInput.value = entry.note || "";
     dom.quickLogHeading.textContent = "Edit weigh-in";
     dom.submitBtnText.textContent = "Save Changes";
     dom.cancelEditBtn.classList.remove("hidden");
@@ -1519,8 +1486,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
     dom.submitBtnText.textContent = "Log Weight";
     dom.cancelEditBtn.classList.add("hidden");
     dom.weightInput.value = "";
-    dom.noteInput.value = "";
-    dom.dateInput.value = todayISO();
     dom.formError.classList.add("hidden");
   }
 
@@ -2123,8 +2088,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
       resetLiftFormMode();
       dom.liftExerciseInput.value = "";
       dom.liftWeightInput.value = "";
-      dom.liftRepsInput.value = "";
-      dom.liftNoteInput.value = "";
     });
 
     // Lifting category filters & search
@@ -2421,10 +2384,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
   function init() {
     initTheme();
     loadLocalData();
-    const today = todayISO();
-    dom.dateInput.value = today;
-    dom.liftDateInput.value = today;
-    dom.liftImportDate.value = today;
+    dom.liftImportDate.value = todayISO();
     bindEvents();
     renderAll();
     setMode(state.mode);
