@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WeightLog — Personal Weight Journal &amp; Cloud Sync</title>
+  <title>WeightLog — Body Weight &amp; Lifting Tracker</title>
   <meta
     name="description"
-    content="A calm, personal weight tracking web app with 7-day trendlines, notes import, offline storage, and Supabase cloud sync."
+    content="A calm personal tracker for body weight and lifting rep weights with trendlines, notes import, offline storage, and Supabase cloud sync."
   />
   <link
     rel="icon"
@@ -37,25 +37,15 @@
         </div>
         <div>
           <h1 class="brand-title">WeightLog</h1>
-          <p class="brand-subtitle">Personal weight journal</p>
+          <p class="brand-subtitle">Body weight &amp; lifting journal</p>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <div class="unit-toggle" role="group" aria-label="Weight unit">
+        <div class="unit-toggle" role="group" aria-label="Body weight unit">
           <button type="button" id="unit-kg-btn" class="unit-btn active" data-unit="kg">kg</button>
           <button type="button" id="unit-lbs-btn" class="unit-btn" data-unit="lbs">lbs</button>
         </div>
-
-        <button type="button" id="open-import-btn" class="btn btn-ghost" title="Paste entries from your notes app">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-            <polyline points="14 2 14 8 20 8" />
-            <line x1="12" y1="18" x2="12" y2="12" />
-            <line x1="9" y1="15" x2="15" y2="15" />
-          </svg>
-          <span>Import Notes</span>
-        </button>
 
         <button type="button" id="open-sync-btn" class="sync-pill" data-state="local" title="Configure Supabase cloud sync">
           <span class="sync-dot" aria-hidden="true"></span>
@@ -81,12 +71,203 @@
       </div>
     </header>
 
-    <main class="main-content">
+    <!-- Primary Mode Tabs -->
+    <nav class="mode-tabs" role="tablist" aria-label="Tracker sections">
+      <button type="button" id="tab-mode-lifting" class="mode-tab active" role="tab" aria-selected="true" data-mode="lifting">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6.5 6.5h11" />
+          <path d="M6.5 17.5h11" />
+          <path d="M6 20V4" />
+          <path d="M18 20V4" />
+          <path d="M3 16V8" />
+          <path d="M21 16V8" />
+        </svg>
+        <span>Lifting Weights</span>
+        <span id="lifting-count-pill" class="tab-count">0</span>
+      </button>
+      <button type="button" id="tab-mode-body" class="mode-tab" role="tab" aria-selected="false" data-mode="body">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 17l6-6 4 4 8-8" />
+          <path d="M17 7h4v4" />
+        </svg>
+        <span>Body Weight</span>
+        <span id="body-count-pill" class="tab-count">0</span>
+      </button>
+    </nav>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 1: LIFTING WEIGHTS                                             -->
+    <!-- =================================================================== -->
+    <main id="view-lifting" class="main-content" role="tabpanel" aria-labelledby="tab-mode-lifting">
+      <!-- Quick Log Lift Card -->
+      <section class="card log-card" aria-labelledby="lift-log-heading">
+        <div class="section-header-inline">
+          <h2 id="lift-log-heading" class="section-label">Log a lift (No Bar / Rep Weights)</h2>
+          <div class="inline-header-actions">
+            <button type="button" id="open-lift-import-btn" class="text-link-btn">Paste Lift Notes</button>
+          </div>
+        </div>
+
+        <form id="lift-form" class="lift-form" novalidate>
+          <input type="hidden" id="editing-lift-id" value="" />
+
+          <div class="field field-exercise">
+            <label for="lift-exercise-input">Exercise</label>
+            <input
+              type="text"
+              id="lift-exercise-input"
+              list="exercise-datalist"
+              placeholder="e.g. Bench Press, Leg Curl..."
+              required
+              autocomplete="off"
+            />
+            <datalist id="exercise-datalist"></datalist>
+          </div>
+
+          <div class="field field-category">
+            <label for="lift-category-select">Group</label>
+            <select id="lift-category-select">
+              <option value="Push">Push</option>
+              <option value="Pull">Pull</option>
+              <option value="Legs">Legs</option>
+              <option value="Arms">Arms</option>
+              <option value="Rotators">Rotators</option>
+              <option value="Core">Core</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+
+          <div class="field field-lift-weight">
+            <label for="lift-weight-input">Weight</label>
+            <div class="weight-unit-combo">
+              <input
+                type="number"
+                id="lift-weight-input"
+                step="0.5"
+                min="0"
+                max="1500"
+                placeholder="60"
+                inputmode="decimal"
+                required
+                autocomplete="off"
+              />
+              <select id="lift-unit-select" aria-label="Lift unit">
+                <option value="kg">kg</option>
+                <option value="lbs">lbs</option>
+                <option value="level">lvl</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field field-reps">
+            <label for="lift-reps-input">Sets / Reps <span class="optional-tag">opt</span></label>
+            <input type="text" id="lift-reps-input" maxlength="40" placeholder="e.g. 8, 15, 8" autocomplete="off" />
+          </div>
+
+          <div class="field field-lift-date">
+            <label for="lift-date-input">Date</label>
+            <input type="date" id="lift-date-input" required />
+          </div>
+
+          <div class="field field-lift-note">
+            <label for="lift-note-input">Note <span class="optional-tag">opt</span></label>
+            <input type="text" id="lift-note-input" maxlength="160" placeholder="e.g. No Bar, each side, One Side..." autocomplete="off" />
+          </div>
+
+          <div class="form-actions lift-form-actions">
+            <button type="submit" id="submit-lift-btn" class="btn btn-primary">
+              <span id="submit-lift-btn-text">Log Lift</span>
+            </button>
+            <button type="button" id="cancel-lift-edit-btn" class="btn btn-ghost hidden">Cancel</button>
+          </div>
+        </form>
+        <p id="lift-form-error" class="form-error hidden" role="alert"></p>
+      </section>
+
+      <!-- Selected Exercise Progression Panel -->
+      <section id="lift-detail-card" class="card lift-detail-card hidden" aria-labelledby="lift-detail-title">
+        <div class="chart-header">
+          <div>
+            <div class="detail-title-row">
+              <h2 id="lift-detail-title" class="card-title">Exercise</h2>
+              <span id="lift-detail-category" class="category-chip">Push</span>
+            </div>
+            <p id="lift-detail-meta" class="card-subtitle"></p>
+          </div>
+          <div class="detail-actions">
+            <button type="button" id="quick-log-selected-btn" class="btn btn-secondary btn-sm">Log New Weight</button>
+            <button type="button" id="close-lift-detail-btn" class="icon-btn" aria-label="Close exercise details">&times;</button>
+          </div>
+        </div>
+
+        <div class="lift-detail-stats">
+          <div class="mini-stat">
+            <span class="metric-label">Current</span>
+            <strong id="lift-detail-current" class="mini-stat-val">—</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="metric-label">Personal Best</span>
+            <strong id="lift-detail-pr" class="mini-stat-val">—</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="metric-label">Sessions</span>
+            <strong id="lift-detail-sessions" class="mini-stat-val">0</strong>
+          </div>
+        </div>
+
+        <div id="lift-chart-container" class="chart-container lift-chart-container">
+          <svg id="lift-trend-svg" class="trend-svg lift-trend-svg" role="img" aria-label="Lift progression chart"></svg>
+          <div id="lift-chart-tooltip" class="chart-tooltip hidden" role="status" aria-live="polite"></div>
+        </div>
+
+        <div id="lift-history-list" class="entries-list" role="list"></div>
+      </section>
+
+      <!-- Current Working Weights Board -->
+      <section class="card board-card" aria-labelledby="board-heading">
+        <div class="history-header">
+          <div>
+            <h2 id="board-heading" class="card-title">Rep Weights — Current Working Numbers</h2>
+            <p id="lifts-board-subtitle" class="card-subtitle">Tap any exercise to view history or bump weight</p>
+          </div>
+          <div class="history-controls">
+            <div class="search-wrap">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input type="search" id="lift-search-input" placeholder="Filter exercises..." aria-label="Filter exercises" />
+            </div>
+            <button type="button" id="export-lifts-csv-btn" class="btn btn-ghost">Export CSV</button>
+          </div>
+        </div>
+
+        <div class="category-filter-bar" role="group" aria-label="Filter by muscle group">
+          <button type="button" class="cat-filter-btn active" data-cat="All">All</button>
+          <button type="button" class="cat-filter-btn" data-cat="Push">Push</button>
+          <button type="button" class="cat-filter-btn" data-cat="Pull">Pull</button>
+          <button type="button" class="cat-filter-btn" data-cat="Legs">Legs</button>
+          <button type="button" class="cat-filter-btn" data-cat="Arms">Arms</button>
+          <button type="button" class="cat-filter-btn" data-cat="Rotators">Rotators</button>
+          <button type="button" class="cat-filter-btn" data-cat="Core">Core</button>
+        </div>
+
+        <div id="lifts-board-grid" class="lifts-grid"></div>
+      </section>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 2: BODY WEIGHT                                                 -->
+    <!-- =================================================================== -->
+    <main id="view-body" class="main-content hidden" role="tabpanel" aria-labelledby="tab-mode-body">
       <!-- Quick Log Card -->
       <section class="card log-card" aria-labelledby="quick-log-heading">
         <div class="section-header-inline">
-          <h2 id="quick-log-heading" class="section-label">Log today's weight</h2>
-          <span id="form-mode-hint" class="muted-hint">Saved locally &amp; synced automatically when connected</span>
+          <h2 id="quick-log-heading" class="section-label">Log today's body weight</h2>
+          <div class="inline-header-actions">
+            <span id="form-mode-hint" class="muted-hint">Saved locally &amp; synced automatically when connected</span>
+            <button type="button" id="open-import-btn" class="text-link-btn">Import Notes</button>
+          </div>
         </div>
 
         <form id="weight-form" class="log-form" novalidate>
@@ -187,7 +368,7 @@
       <section class="card chart-card" aria-labelledby="trend-heading">
         <div class="chart-header">
           <div>
-            <h2 id="trend-heading" class="card-title">Weight Trend</h2>
+            <h2 id="trend-heading" class="card-title">Body Weight Trend</h2>
             <p class="card-subtitle">Daily weigh-ins with 7-day moving average</p>
           </div>
           <div class="range-pills" role="group" aria-label="Chart time range">
@@ -219,7 +400,7 @@
       <section class="card history-card" aria-labelledby="history-heading">
         <div class="history-header">
           <div>
-            <h2 id="history-heading" class="card-title">Entries</h2>
+            <h2 id="history-heading" class="card-title">Body Weight Entries</h2>
             <p id="entries-count-label" class="card-subtitle">0 weigh-ins logged</p>
           </div>
           <div class="history-controls">
@@ -267,13 +448,13 @@
     </div>
   </div>
 
-  <!-- Modal: Import from Notes -->
+  <!-- Modal: Import Body Weight from Notes -->
   <div id="import-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="import-modal-title">
     <div class="modal modal-lg">
       <div class="modal-header">
         <div>
-          <h2 id="import-modal-title" class="modal-title">Import from Notes App</h2>
-          <p class="modal-subtitle">Paste lines straight from Apple Notes, Google Keep, Notion, or CSV.</p>
+          <h2 id="import-modal-title" class="modal-title">Import Body Weight Notes</h2>
+          <p class="modal-subtitle">Paste dated lines from Apple Notes, Google Keep, Notion, or CSV.</p>
         </div>
         <button type="button" class="icon-btn modal-close" data-close="import-modal" aria-label="Close">&times;</button>
       </div>
@@ -311,13 +492,54 @@
     </div>
   </div>
 
+  <!-- Modal: Import Lifting Notes -->
+  <div id="lift-import-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="lift-import-modal-title">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="lift-import-modal-title" class="modal-title">Paste Lift Notes</h2>
+          <p class="modal-subtitle">Paste lines like <code>Bench Press - 60 kg</code> or <code>Lat Raises Cable - 25</code>.</p>
+        </div>
+        <button type="button" class="icon-btn modal-close" data-close="lift-import-modal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <div class="label-row">
+            <label for="lift-notes-paste-input">Paste your lifting list</label>
+            <div class="inline-unit-choice">
+              <span>Date:</span>
+              <input type="date" id="lift-import-date" class="compact-date" aria-label="Date for imported lifts" />
+            </div>
+          </div>
+          <textarea
+            id="lift-notes-paste-input"
+            rows="7"
+            placeholder="Bench Press - 60 kg&#10;Incline Bench (Dumbbells) - 20 kg&#10;Lat Raises Cable - 25&#10;Bulgarian - 20 kg each"
+          ></textarea>
+        </div>
+
+        <div id="lift-import-preview-section" class="import-preview hidden">
+          <div class="preview-header">
+            <span id="lift-import-preview-count" class="preview-count">0 lifts recognized</span>
+            <span id="lift-import-skipped-count" class="preview-skipped"></span>
+          </div>
+          <div id="lift-import-preview-list" class="preview-list"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost modal-close" data-close="lift-import-modal">Cancel</button>
+        <button type="button" id="confirm-lift-import-btn" class="btn btn-primary" disabled>Import Lifts</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Supabase Cloud Sync -->
   <div id="sync-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
     <div class="modal modal-lg">
       <div class="modal-header">
         <div>
           <h2 id="sync-modal-title" class="modal-title">Supabase Cloud Sync</h2>
-          <p class="modal-subtitle">Sync your personal weight history across devices using your own Supabase project.</p>
+          <p class="modal-subtitle">Sync both your body weight and lifting weights across devices.</p>
         </div>
         <button type="button" class="icon-btn modal-close" data-close="sync-modal" aria-label="Close">&times;</button>
       </div>
@@ -344,7 +566,7 @@
               <input
                 type="text"
                 id="supabase-key-input"
-                placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+                placeholder="sb_publishable_..."
                 autocomplete="off"
               />
             </div>
@@ -403,9 +625,9 @@
 
         <!-- Step 3: SQL Setup Reference -->
         <details class="sql-details">
-          <summary>First time setting up Supabase? View required SQL schema</summary>
+          <summary>First time or upgrading? View required SQL schema</summary>
           <p class="field-help">
-            Run <code>supabase/schema.sql</code> in your Supabase Dashboard &rarr; <strong>SQL Editor</strong> to create the tables and Row Level Security policies.
+            Run <code>supabase/schema.sql</code> in your Supabase Dashboard &rarr; <strong>SQL Editor</strong> to create <code>weight_entries</code>, <code>lift_entries</code>, and <code>user_preferences</code> with Row Level Security.
           </p>
           <div class="sql-actions">
             <button type="button" id="copy-sql-btn" class="btn btn-ghost btn-sm">Copy SQL Schema</button>

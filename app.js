@@ -9,12 +9,39 @@
 
   const STORAGE_KEYS = {
     ENTRIES: "weightlog_entries_v1",
+    LIFTS: "weightlog_lifts_v1",
+    LIFTS_SEEDED: "weightlog_lifts_seeded_v1",
     PREFS: "weightlog_prefs_v1",
     SUPABASE: "weightlog_supabase_v1",
     THEME: "weightlog_theme_v1",
+    MODE: "weightlog_mode_v1",
   };
 
-  const SCHEMA_SQL = `-- Run in Supabase Dashboard -> SQL Editor -> New Query
+  // Pre-seeded working weights (No Bar / Rep Weights UK David)
+  const INITIAL_DAVID_LIFTS = [
+    { exercise_name: "Bench Press", category: "Push", weight: 60, unit: "kg", reps_sets: "", note: "No Bar" },
+    { exercise_name: "Incline Bench (Dumbbells)", category: "Push", weight: 20, unit: "kg", reps_sets: "", note: "Each" },
+    { exercise_name: "Shoulder Dumbbells", category: "Push", weight: 17.5, unit: "kg", reps_sets: "", note: "Each" },
+    { exercise_name: "Lat Raises Cable", category: "Push", weight: 25, unit: "level", reps_sets: "", note: "Cable" },
+    { exercise_name: "Lat Machine", category: "Pull", weight: 90, unit: "kg", reps_sets: "", note: "" },
+    { exercise_name: "Low Row (One Side)", category: "Pull", weight: 30, unit: "kg", reps_sets: "", note: "One Side" },
+    { exercise_name: "Overhead Triceps Cable", category: "Arms", weight: 30, unit: "kg", reps_sets: "", note: "Cable" },
+    { exercise_name: "Bicep Curl Preacher", category: "Arms", weight: 12.5, unit: "kg", reps_sets: "", note: "" },
+    { exercise_name: "Forearm", category: "Arms", weight: 10, unit: "kg", reps_sets: "8, 15, 8", note: "" },
+    { exercise_name: "Leg Press", category: "Legs", weight: 200, unit: "kg", reps_sets: "", note: "Leg Press / Squat" },
+    { exercise_name: "Calf Raise", category: "Legs", weight: 200, unit: "kg", reps_sets: "", note: "" },
+    { exercise_name: "Bulgarian Split Squat", category: "Legs", weight: 20, unit: "kg", reps_sets: "", note: "Each" },
+    { exercise_name: "Leg Curl", category: "Legs", weight: 85, unit: "kg", reps_sets: "", note: "" },
+    { exercise_name: "Leg Extension", category: "Legs", weight: 190, unit: "kg", reps_sets: "", note: "" },
+    { exercise_name: "Squat", category: "Legs", weight: 50, unit: "kg", reps_sets: "", note: "Each side (No Bar)" },
+    { exercise_name: "External Rotator", category: "Rotators", weight: 20, unit: "level", reps_sets: "", note: "" },
+    { exercise_name: "Internal Rotator", category: "Rotators", weight: 35, unit: "level", reps_sets: "", note: "" },
+    { exercise_name: "External Diagonal", category: "Rotators", weight: 20, unit: "level", reps_sets: "", note: "" },
+    { exercise_name: "Incline Crunches", category: "Core", weight: 7.5, unit: "kg", reps_sets: "", note: "" },
+    { exercise_name: "Leg Raises", category: "Core", weight: 5, unit: "kg", reps_sets: "", note: "" },
+  ];
+
+  const SCHEMA_SQL = `-- Run in Supabase Dashboard -> SQL Editor -> New Query (safe to re-run)
 create table if not exists public.weight_entries (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
@@ -29,6 +56,24 @@ create table if not exists public.weight_entries (
 create index if not exists idx_weight_entries_user_date
   on public.weight_entries (user_id, entry_date desc);
 
+create table if not exists public.lift_entries (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  exercise_name text not null,
+  category text not null default 'Other',
+  weight numeric(7, 2) not null check (weight >= 0 and weight < 2000),
+  unit text not null default 'kg' check (unit in ('kg', 'lbs', 'level')),
+  reps_sets text not null default '',
+  entry_date date not null,
+  note text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+
+create index if not exists idx_lift_entries_user_exercise
+  on public.lift_entries (user_id, exercise_name, entry_date desc);
+
 create table if not exists public.user_preferences (
   user_id uuid primary key references auth.users(id) on delete cascade,
   unit text not null default 'kg' check (unit in ('kg', 'lbs')),
@@ -37,22 +82,41 @@ create table if not exists public.user_preferences (
 );
 
 alter table public.weight_entries enable row level security;
+alter table public.lift_entries enable row level security;
 alter table public.user_preferences enable row level security;
 
+drop policy if exists "Users can view own weight entries" on public.weight_entries;
 create policy "Users can view own weight entries" on public.weight_entries for select using (auth.uid() = user_id);
+drop policy if exists "Users can insert own weight entries" on public.weight_entries;
 create policy "Users can insert own weight entries" on public.weight_entries for insert with check (auth.uid() = user_id);
+drop policy if exists "Users can update own weight entries" on public.weight_entries;
 create policy "Users can update own weight entries" on public.weight_entries for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "Users can delete own weight entries" on public.weight_entries;
 create policy "Users can delete own weight entries" on public.weight_entries for delete using (auth.uid() = user_id);
 
+drop policy if exists "Users can view own lift entries" on public.lift_entries;
+create policy "Users can view own lift entries" on public.lift_entries for select using (auth.uid() = user_id);
+drop policy if exists "Users can insert own lift entries" on public.lift_entries;
+create policy "Users can insert own lift entries" on public.lift_entries for insert with check (auth.uid() = user_id);
+drop policy if exists "Users can update own lift entries" on public.lift_entries;
+create policy "Users can update own lift entries" on public.lift_entries for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+drop policy if exists "Users can delete own lift entries" on public.lift_entries;
+create policy "Users can delete own lift entries" on public.lift_entries for delete using (auth.uid() = user_id);
+
+drop policy if exists "Users can view own preferences" on public.user_preferences;
 create policy "Users can view own preferences" on public.user_preferences for select using (auth.uid() = user_id);
+drop policy if exists "Users can insert own preferences" on public.user_preferences;
 create policy "Users can insert own preferences" on public.user_preferences for insert with check (auth.uid() = user_id);
+drop policy if exists "Users can update own preferences" on public.user_preferences;
 create policy "Users can update own preferences" on public.user_preferences for update using (auth.uid() = user_id) with check (auth.uid() = user_id);`;
 
   // =========================================================================
   // Application State
   // =========================================================================
   const state = {
-    entries: [], // { id, entry_date: 'YYYY-MM-DD', weight_kg: number, note: string, created_at, updated_at, deleted_at }
+    mode: "lifting", // 'lifting' | 'body'
+    entries: [], // body weight entries
+    lifts: [], // lifting entries
     prefs: {
       unit: "kg",
       goal_weight_kg: null,
@@ -61,13 +125,21 @@ create policy "Users can update own preferences" on public.user_preferences for 
     chartRange: "30",
     searchQuery: "",
     editingId: null,
+
+    // Lifting UI state
+    liftCategoryFilter: "All",
+    liftSearchQuery: "",
+    selectedExercise: null,
+    editingLiftId: null,
+    parsedLiftImports: [],
+
+    // Auth & Sync state
     authMode: "signin",
     supabaseClient: null,
     session: null,
     syncState: "local", // 'local' | 'syncing' | 'synced' | 'error'
     lastSyncedAt: null,
     parsedImports: [],
-    undoBackup: null,
   };
 
   let syncDebounceTimer = null;
@@ -88,6 +160,61 @@ create policy "Users can update own preferences" on public.user_preferences for 
     themeIconMoon: $("theme-icon-moon"),
     themeIconSun: $("theme-icon-sun"),
 
+    // Mode tabs
+    tabModeLifting: $("tab-mode-lifting"),
+    tabModeBody: $("tab-mode-body"),
+    liftingCountPill: $("lifting-count-pill"),
+    bodyCountPill: $("body-count-pill"),
+    viewLifting: $("view-lifting"),
+    viewBody: $("view-body"),
+
+    // Lifting DOM
+    liftForm: $("lift-form"),
+    editingLiftId: $("editing-lift-id"),
+    liftLogHeading: $("lift-log-heading"),
+    liftExerciseInput: $("lift-exercise-input"),
+    exerciseDatalist: $("exercise-datalist"),
+    liftCategorySelect: $("lift-category-select"),
+    liftWeightInput: $("lift-weight-input"),
+    liftUnitSelect: $("lift-unit-select"),
+    liftRepsInput: $("lift-reps-input"),
+    liftDateInput: $("lift-date-input"),
+    liftNoteInput: $("lift-note-input"),
+    submitLiftBtnText: $("submit-lift-btn-text"),
+    cancelLiftEditBtn: $("cancel-lift-edit-btn"),
+    liftFormError: $("lift-form-error"),
+    openLiftImportBtn: $("open-lift-import-btn"),
+    liftSearchInput: $("lift-search-input"),
+    exportLiftsCsvBtn: $("export-lifts-csv-btn"),
+    liftsBoardGrid: $("lifts-board-grid"),
+    liftsBoardSubtitle: $("lifts-board-subtitle"),
+
+    // Lift detail panel
+    liftDetailCard: $("lift-detail-card"),
+    liftDetailTitle: $("lift-detail-title"),
+    liftDetailCategory: $("lift-detail-category"),
+    liftDetailMeta: $("lift-detail-meta"),
+    liftDetailCurrent: $("lift-detail-current"),
+    liftDetailPr: $("lift-detail-pr"),
+    liftDetailSessions: $("lift-detail-sessions"),
+    quickLogSelectedBtn: $("quick-log-selected-btn"),
+    closeLiftDetailBtn: $("close-lift-detail-btn"),
+    liftChartContainer: $("lift-chart-container"),
+    liftTrendSvg: $("lift-trend-svg"),
+    liftChartTooltip: $("lift-chart-tooltip"),
+    liftHistoryList: $("lift-history-list"),
+
+    // Lift import modal
+    liftImportModal: $("lift-import-modal"),
+    liftNotesPasteInput: $("lift-notes-paste-input"),
+    liftImportDate: $("lift-import-date"),
+    liftImportPreviewSection: $("lift-import-preview-section"),
+    liftImportPreviewCount: $("lift-import-preview-count"),
+    liftImportSkippedCount: $("lift-import-skipped-count"),
+    liftImportPreviewList: $("lift-import-preview-list"),
+    confirmLiftImportBtn: $("confirm-lift-import-btn"),
+
+    // Body weight DOM
     weightForm: $("weight-form"),
     editingEntryId: $("editing-entry-id"),
     weightInput: $("weight-input"),
@@ -131,7 +258,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
     goalWeightInput: $("goal-weight-input"),
     clearGoalBtn: $("clear-goal-btn"),
 
-    // Import Modal
+    // Body Import Modal
     importModal: $("import-modal"),
     notesPasteInput: $("notes-paste-input"),
     importDefaultUnit: $("import-default-unit"),
@@ -229,6 +356,20 @@ create policy "Users can update own preferences" on public.user_preferences for 
     return `${sign}${rounded.toFixed(1)} ${unit}`;
   }
 
+  function formatLiftWeight(weight, unit) {
+    const num = Number(weight);
+    const clean = Number.isInteger(num) ? String(num) : String(Math.round(num * 100) / 100);
+    if (unit === "level") return `${clean} lvl`;
+    return `${clean} ${unit || "kg"}`;
+  }
+
+  function formatLiftDelta(delta, unit) {
+    const rounded = Math.round(delta * 100) / 100;
+    const sign = rounded > 0 ? "+" : "";
+    const u = unit === "level" ? "lvl" : unit || "kg";
+    return `${sign}${rounded} ${u}`;
+  }
+
   function activeEntriesAsc() {
     return state.entries
       .filter((e) => !e.deleted_at)
@@ -240,6 +381,26 @@ create policy "Users can update own preferences" on public.user_preferences for 
 
   function activeEntriesDesc() {
     return activeEntriesAsc().reverse();
+  }
+
+  function activeLiftsAsc() {
+    return state.lifts
+      .filter((l) => !l.deleted_at)
+      .sort((a, b) => {
+        if (a.entry_date !== b.entry_date) return a.entry_date.localeCompare(b.entry_date);
+        return (a.created_at || "").localeCompare(b.created_at || "");
+      });
+  }
+
+  function guessCategory(name) {
+    const s = String(name || "").toLowerCase();
+    if (/rotator|diagonal|rehab|cuff/.test(s)) return "Rotators";
+    if (/crunch|leg raise|plank|ab\b|abs\b|core|sit.?up/.test(s)) return "Core";
+    if (/squat|leg press|calf|bulgarian|leg curl|leg ext|lunge|hamstring|quad|glute|deadlift|rdl/.test(s)) return "Legs";
+    if (/bicep|tricep|preacher|forearm|curl|hammer|wrist/.test(s)) return "Arms";
+    if (/lat machine|pulldown|pull.?up|chin.?up|row|face pull|shrug|back/.test(s)) return "Pull";
+    if (/bench|shoulder|press|fly|dip|chest|lat raise|lateral raise|deltoid|push/.test(s)) return "Push";
+    return "Other";
   }
 
   function computeMovingAverage(ascEntries, windowDays = 7) {
@@ -285,6 +446,37 @@ create policy "Users can update own preferences" on public.user_preferences for 
     }
 
     try {
+      const rawLifts = localStorage.getItem(STORAGE_KEYS.LIFTS);
+      if (rawLifts) {
+        const parsed = JSON.parse(rawLifts);
+        if (Array.isArray(parsed)) state.lifts = parsed;
+      }
+    } catch (_) {
+      state.lifts = [];
+    }
+
+    // Seed David's 20 rep weights once if user has no lifts yet
+    if (state.lifts.length === 0 && !localStorage.getItem(STORAGE_KEYS.LIFTS_SEEDED)) {
+      const today = todayISO();
+      const now = new Date().toISOString();
+      state.lifts = INITIAL_DAVID_LIFTS.map((item) => ({
+        id: generateId(),
+        exercise_name: item.exercise_name,
+        category: item.category,
+        weight: item.weight,
+        unit: item.unit,
+        reps_sets: item.reps_sets,
+        entry_date: today,
+        note: item.note,
+        created_at: now,
+        updated_at: now,
+        deleted_at: null,
+      }));
+      localStorage.setItem(STORAGE_KEYS.LIFTS_SEEDED, "1");
+      localStorage.setItem(STORAGE_KEYS.LIFTS, JSON.stringify(state.lifts));
+    }
+
+    try {
       const rawPrefs = localStorage.getItem(STORAGE_KEYS.PREFS);
       if (rawPrefs) {
         const parsed = JSON.parse(rawPrefs);
@@ -293,10 +485,16 @@ create policy "Users can update own preferences" on public.user_preferences for 
         }
       }
     } catch (_) {}
+
+    const savedMode = localStorage.getItem(STORAGE_KEYS.MODE);
+    if (savedMode === "body" || savedMode === "lifting") {
+      state.mode = savedMode;
+    }
   }
 
   function saveLocalData() {
     localStorage.setItem(STORAGE_KEYS.ENTRIES, JSON.stringify(state.entries));
+    localStorage.setItem(STORAGE_KEYS.LIFTS, JSON.stringify(state.lifts));
     localStorage.setItem(STORAGE_KEYS.PREFS, JSON.stringify(state.prefs));
   }
 
@@ -314,7 +512,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
   }
 
   // =========================================================================
-  // Theme
+  // Theme & Mode Switching
   // =========================================================================
   function applyTheme(theme) {
     const isDark = theme === "dark";
@@ -332,6 +530,25 @@ create policy "Users can update own preferences" on public.user_preferences for 
       applyTheme("dark");
     } else {
       applyTheme("light");
+    }
+  }
+
+  function setMode(mode) {
+    state.mode = mode === "body" ? "body" : "lifting";
+    localStorage.setItem(STORAGE_KEYS.MODE, state.mode);
+    const isLifting = state.mode === "lifting";
+    dom.viewLifting.classList.toggle("hidden", !isLifting);
+    dom.viewBody.classList.toggle("hidden", isLifting);
+    dom.tabModeLifting.classList.toggle("active", isLifting);
+    dom.tabModeLifting.setAttribute("aria-selected", String(isLifting));
+    dom.tabModeBody.classList.toggle("active", !isLifting);
+    dom.tabModeBody.setAttribute("aria-selected", String(!isLifting));
+
+    // Re-render charts after tab becomes visible so SVG width is accurate
+    if (isLifting) {
+      if (state.selectedExercise) renderLiftDetail();
+    } else {
+      renderChart();
     }
   }
 
@@ -359,7 +576,543 @@ create policy "Users can update own preferences" on public.user_preferences for 
   }
 
   // =========================================================================
-  // Rendering: Units, Summary, Entries, Chart
+  // LIFTING WEIGHTS: Grouping, Board, Detail Chart, CRUD & Notes Importer
+  // =========================================================================
+  function getExerciseSummaries() {
+    const asc = activeLiftsAsc();
+    const byKey = new Map();
+
+    for (const item of asc) {
+      const key = item.exercise_name.trim().toLowerCase();
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          key,
+          name: item.exercise_name.trim(),
+          category: item.category || "Other",
+          sessions: [],
+        });
+      }
+      const grp = byKey.get(key);
+      grp.name = item.exercise_name.trim();
+      grp.category = item.category || grp.category;
+      grp.sessions.push(item);
+    }
+
+    const result = [];
+    for (const grp of byKey.values()) {
+      const latest = grp.sessions[grp.sessions.length - 1];
+      const prev = grp.sessions.length > 1 ? grp.sessions[grp.sessions.length - 2] : null;
+      const pr = grp.sessions.reduce((best, s) => (Number(s.weight) > Number(best.weight) ? s : best), grp.sessions[0]);
+      const delta = prev && prev.unit === latest.unit ? Number(latest.weight) - Number(prev.weight) : null;
+      result.push({
+        ...grp,
+        latest,
+        prev,
+        pr,
+        delta,
+      });
+    }
+
+    const catOrder = ["Push", "Pull", "Legs", "Arms", "Rotators", "Core", "Other"];
+    result.sort((a, b) => {
+      const ca = catOrder.indexOf(a.category);
+      const cb = catOrder.indexOf(b.category);
+      if (ca !== cb) return (ca === -1 ? 99 : ca) - (cb === -1 ? 99 : cb);
+      return a.name.localeCompare(b.name);
+    });
+
+    return result;
+  }
+
+  function renderLiftsBoard() {
+    const summaries = getExerciseSummaries();
+    dom.liftingCountPill.textContent = String(summaries.length);
+
+    // Update datalist autocomplete
+    dom.exerciseDatalist.innerHTML = summaries
+      .map((s) => `<option value="${escapeHtml(s.name)}"></option>`)
+      .join("");
+
+    const q = state.liftSearchQuery.trim().toLowerCase();
+    const cat = state.liftCategoryFilter;
+    const filtered = summaries.filter((s) => {
+      if (cat !== "All" && s.category !== cat) return false;
+      if (q) {
+        const hay = `${s.name} ${s.category} ${s.latest.note || ""} ${s.latest.reps_sets || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    dom.liftsBoardSubtitle.textContent = `${summaries.length} exercises tracked · tap any card for progression`;
+
+    if (filtered.length === 0) {
+      dom.liftsBoardGrid.innerHTML = `<div class="entries-empty" style="grid-column:1/-1;">${
+        summaries.length === 0
+          ? "No exercises logged yet. Add a lift above or click Paste Lift Notes."
+          : "No exercises match your filter."
+      }</div>`;
+      return;
+    }
+
+    dom.liftsBoardGrid.innerHTML = filtered
+      .map((s) => {
+        const isSelected = state.selectedExercise && state.selectedExercise.toLowerCase() === s.key;
+        let deltaHtml = "";
+        if (s.delta !== null && Math.abs(s.delta) > 0.001) {
+          // For lifting, going UP is progress (green/down-class styling)
+          const cls = s.delta > 0 ? "down" : "up";
+          deltaHtml = `<span class="delta-badge ${cls}">${escapeHtml(formatLiftDelta(s.delta, s.latest.unit))}</span>`;
+        }
+
+        const metaParts = [];
+        if (s.latest.reps_sets) metaParts.push(s.latest.reps_sets);
+        if (s.latest.note) metaParts.push(s.latest.note);
+        const metaText = metaParts.join(" · ") || formatShortDate(s.latest.entry_date);
+
+        return `
+          <article class="lift-tile ${isSelected ? "selected" : ""}" data-exercise="${escapeHtml(s.name)}">
+            <div class="lift-tile-top">
+              <span class="lift-tile-name">${escapeHtml(s.name)}</span>
+              <span class="category-chip">${escapeHtml(s.category)}</span>
+            </div>
+            <div class="lift-tile-mid">
+              <strong class="lift-tile-weight">${escapeHtml(formatLiftWeight(s.latest.weight, s.latest.unit))}</strong>
+              ${deltaHtml}
+            </div>
+            <div class="lift-tile-meta">
+              <span class="lift-tile-note" title="${escapeHtml(metaText)}">${escapeHtml(metaText)}</span>
+              <button type="button" class="lift-bump-btn" data-bump="${escapeHtml(s.name)}">+ Log</button>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
+  function renderLiftDetail() {
+    if (!state.selectedExercise) {
+      dom.liftDetailCard.classList.add("hidden");
+      return;
+    }
+
+    const summaries = getExerciseSummaries();
+    const summary = summaries.find((s) => s.key === state.selectedExercise.toLowerCase());
+    if (!summary) {
+      state.selectedExercise = null;
+      dom.liftDetailCard.classList.add("hidden");
+      return;
+    }
+
+    dom.liftDetailCard.classList.remove("hidden");
+    dom.liftDetailTitle.textContent = summary.name;
+    dom.liftDetailCategory.textContent = summary.category;
+    dom.liftDetailMeta.textContent = `Latest logged ${formatDisplayDate(summary.latest.entry_date)}`;
+    dom.liftDetailCurrent.textContent = formatLiftWeight(summary.latest.weight, summary.latest.unit);
+    dom.liftDetailPr.textContent = formatLiftWeight(summary.pr.weight, summary.pr.unit);
+    dom.liftDetailSessions.textContent = String(summary.sessions.length);
+
+    // Render SVG progression chart
+    renderLiftSvg(summary.sessions);
+
+    // Render session history (newest first)
+    const desc = [...summary.sessions].reverse();
+    dom.liftHistoryList.innerHTML = desc
+      .map((item, idx) => {
+        const prev = desc[idx + 1] || null;
+        let deltaHtml = `<span class="delta-badge neutral entry-delta">—</span>`;
+        if (prev && prev.unit === item.unit) {
+          const diff = Number(item.weight) - Number(prev.weight);
+          const cls = diff > 0.001 ? "down" : diff < -0.001 ? "up" : "neutral";
+          deltaHtml = `<span class="delta-badge ${cls} entry-delta">${escapeHtml(formatLiftDelta(diff, item.unit))}</span>`;
+        }
+
+        const noteParts = [];
+        if (item.reps_sets) noteParts.push(`Reps: ${item.reps_sets}`);
+        if (item.note) noteParts.push(item.note);
+        const noteStr = noteParts.join(" · ");
+
+        return `
+          <div class="entry-row" role="listitem" data-lift-id="${escapeHtml(item.id)}">
+            <span class="entry-date">${escapeHtml(formatDisplayDate(item.entry_date))}</span>
+            <span class="entry-weight">${escapeHtml(formatLiftWeight(item.weight, item.unit))}</span>
+            ${deltaHtml}
+            <span class="entry-note ${noteStr ? "" : "empty"}" title="${escapeHtml(noteStr)}">${escapeHtml(noteStr || "No note")}</span>
+            <div class="entry-actions">
+              <button type="button" class="entry-action-btn edit" data-lift-action="edit" data-id="${escapeHtml(item.id)}">Edit</button>
+              <button type="button" class="entry-action-btn delete" data-lift-action="delete" data-id="${escapeHtml(item.id)}">Delete</button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  function renderLiftSvg(sessions) {
+    const width = Math.max(dom.liftChartContainer.clientWidth || 760, 320);
+    const height = 200;
+    const pad = { top: 16, right: 20, bottom: 28, left: 48 };
+    const plotW = width - pad.left - pad.right;
+    const plotH = height - pad.top - pad.bottom;
+
+    const vals = sessions.map((s) => Number(s.weight));
+    let minVal = Math.min(...vals);
+    let maxVal = Math.max(...vals);
+    const span = maxVal - minVal;
+    const margin = span < 2 ? Math.max(2.5, minVal * 0.08) : span * 0.18;
+    minVal = Math.max(0, Math.floor((minVal - margin) * 2) / 2);
+    maxVal = Math.ceil((maxVal + margin) * 2) / 2;
+    if (maxVal <= minVal) maxVal = minVal + 5;
+
+    const xScale = (idx) => {
+      if (sessions.length === 1) return pad.left + plotW / 2;
+      return pad.left + (idx / (sessions.length - 1)) * plotW;
+    };
+    const yScale = (v) => pad.top + plotH - ((v - minVal) / (maxVal - minVal)) * plotH;
+
+    const parts = [];
+    const yTicks = 3;
+    for (let i = 0; i <= yTicks; i++) {
+      const val = minVal + ((maxVal - minVal) * i) / yTicks;
+      const y = yScale(val);
+      parts.push(`<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${width - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1" />`);
+      parts.push(`<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="11">${val.toFixed(1)}</text>`);
+    }
+
+    const pts = sessions.map((s, idx) => ({
+      entry: s,
+      x: xScale(idx),
+      y: yScale(Number(s.weight)),
+    }));
+
+    if (pts.length > 1) {
+      const path = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+      parts.push(`<path d="${path}" fill="none" stroke="var(--chart-avg)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />`);
+    }
+
+    const xLabelCount = Math.min(pts.length, 5);
+    for (let i = 0; i < xLabelCount; i++) {
+      const idx = xLabelCount === 1 ? 0 : Math.round((i * (pts.length - 1)) / (xLabelCount - 1));
+      const anchor = xLabelCount === 1 ? "middle" : i === 0 ? "start" : i === xLabelCount - 1 ? "end" : "middle";
+      parts.push(`<text x="${pts[idx].x.toFixed(1)}" y="${height - 6}" text-anchor="${anchor}" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="11">${escapeHtml(formatShortDate(pts[idx].entry.entry_date))}</text>`);
+    }
+
+    pts.forEach((p, idx) => {
+      parts.push(`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4.2" fill="var(--surface)" stroke="var(--chart-avg)" stroke-width="2.2" />`);
+      parts.push(`<circle class="lift-hit" data-idx="${idx}" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="14" fill="transparent" style="cursor:pointer" />`);
+    });
+
+    dom.liftTrendSvg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    dom.liftTrendSvg.innerHTML = parts.join("");
+
+    dom.liftTrendSvg.querySelectorAll(".lift-hit").forEach((circle) => {
+      const showTip = () => {
+        const p = pts[Number(circle.getAttribute("data-idx"))];
+        if (!p) return;
+        const extra = [p.entry.reps_sets, p.entry.note].filter(Boolean).join(" · ");
+        dom.liftChartTooltip.innerHTML = `
+          <div>${escapeHtml(formatDisplayDate(p.entry.entry_date))}</div>
+          <div><strong>${escapeHtml(formatLiftWeight(p.entry.weight, p.entry.unit))}</strong></div>
+          ${extra ? `<div style="opacity:0.8">${escapeHtml(extra)}</div>` : ""}
+        `;
+        dom.liftChartTooltip.style.left = `${(p.x / width) * 100}%`;
+        dom.liftChartTooltip.style.top = `${p.y}px`;
+        dom.liftChartTooltip.classList.remove("hidden");
+      };
+      circle.addEventListener("mouseenter", showTip);
+      circle.addEventListener("click", showTip);
+    });
+
+    dom.liftTrendSvg.onmouseleave = () => dom.liftChartTooltip.classList.add("hidden");
+  }
+
+  function prefillLiftFormForExercise(exerciseName) {
+    const summaries = getExerciseSummaries();
+    const found = summaries.find((s) => s.key === exerciseName.trim().toLowerCase());
+    resetLiftFormMode();
+    dom.liftExerciseInput.value = found ? found.name : exerciseName;
+    if (found) {
+      dom.liftCategorySelect.value = found.category || "Other";
+      dom.liftWeightInput.value = found.latest.weight;
+      dom.liftUnitSelect.value = found.latest.unit || "kg";
+      dom.liftRepsInput.value = found.latest.reps_sets || "";
+      dom.liftNoteInput.value = found.latest.note || "";
+    }
+    dom.liftDateInput.value = todayISO();
+    dom.liftWeightInput.focus();
+    dom.liftWeightInput.select();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function handleLiftFormSubmit(e) {
+    e.preventDefault();
+    dom.liftFormError.classList.add("hidden");
+
+    const exerciseName = dom.liftExerciseInput.value.trim();
+    const category = dom.liftCategorySelect.value || "Other";
+    const weight = parseFloat(dom.liftWeightInput.value);
+    const unit = dom.liftUnitSelect.value || "kg";
+    const repsSets = dom.liftRepsInput.value.trim();
+    const entryDate = dom.liftDateInput.value;
+    const note = dom.liftNoteInput.value.trim();
+
+    if (!exerciseName) {
+      dom.liftFormError.textContent = "Please enter an exercise name.";
+      dom.liftFormError.classList.remove("hidden");
+      return;
+    }
+    if (Number.isNaN(weight) || weight < 0 || weight > 1500) {
+      dom.liftFormError.textContent = "Please enter a valid weight.";
+      dom.liftFormError.classList.remove("hidden");
+      return;
+    }
+    if (!entryDate) {
+      dom.liftFormError.textContent = "Please select a date.";
+      dom.liftFormError.classList.remove("hidden");
+      return;
+    }
+
+    const now = new Date().toISOString();
+
+    if (state.editingLiftId) {
+      const existing = state.lifts.find((l) => l.id === state.editingLiftId);
+      if (existing) {
+        existing.exercise_name = exerciseName;
+        existing.category = category;
+        existing.weight = Math.round(weight * 100) / 100;
+        existing.unit = unit;
+        existing.reps_sets = repsSets;
+        existing.entry_date = entryDate;
+        existing.note = note;
+        existing.updated_at = now;
+        existing.deleted_at = null;
+      }
+      resetLiftFormMode();
+      showToast(`Updated ${exerciseName}`);
+    } else {
+      state.lifts.push({
+        id: generateId(),
+        exercise_name: exerciseName,
+        category,
+        weight: Math.round(weight * 100) / 100,
+        unit,
+        reps_sets: repsSets,
+        entry_date: entryDate,
+        note,
+        created_at: now,
+        updated_at: now,
+        deleted_at: null,
+      });
+      dom.liftWeightInput.value = "";
+      dom.liftRepsInput.value = "";
+      dom.liftNoteInput.value = "";
+      showToast(`Logged ${exerciseName} — ${formatLiftWeight(weight, unit)}`);
+    }
+
+    state.selectedExercise = exerciseName;
+    saveLocalData();
+    renderAll();
+    scheduleCloudSync();
+  }
+
+  function startEditLift(id) {
+    const item = state.lifts.find((l) => l.id === id && !l.deleted_at);
+    if (!item) return;
+    state.editingLiftId = id;
+    dom.editingLiftId.value = id;
+    dom.liftLogHeading.textContent = `Edit ${item.exercise_name}`;
+    dom.liftExerciseInput.value = item.exercise_name;
+    dom.liftCategorySelect.value = item.category || "Other";
+    dom.liftWeightInput.value = item.weight;
+    dom.liftUnitSelect.value = item.unit || "kg";
+    dom.liftRepsInput.value = item.reps_sets || "";
+    dom.liftDateInput.value = item.entry_date;
+    dom.liftNoteInput.value = item.note || "";
+    dom.submitLiftBtnText.textContent = "Save Changes";
+    dom.cancelLiftEditBtn.classList.remove("hidden");
+    dom.liftWeightInput.focus();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function resetLiftFormMode() {
+    state.editingLiftId = null;
+    dom.editingLiftId.value = "";
+    dom.liftLogHeading.textContent = "Log a lift (No Bar / Rep Weights)";
+    dom.submitLiftBtnText.textContent = "Log Lift";
+    dom.cancelLiftEditBtn.classList.add("hidden");
+    dom.liftFormError.classList.add("hidden");
+  }
+
+  function deleteLift(id) {
+    const item = state.lifts.find((l) => l.id === id && !l.deleted_at);
+    if (!item) return;
+    const prevUpdated = item.updated_at;
+    item.deleted_at = new Date().toISOString();
+    item.updated_at = item.deleted_at;
+
+    if (state.editingLiftId === id) resetLiftFormMode();
+
+    saveLocalData();
+    renderAll();
+    scheduleCloudSync();
+
+    showToast(`Deleted ${item.exercise_name} (${formatLiftWeight(item.weight, item.unit)})`, "Undo", () => {
+      item.deleted_at = null;
+      item.updated_at = new Date().toISOString() > prevUpdated ? new Date().toISOString() : prevUpdated;
+      saveLocalData();
+      renderAll();
+      scheduleCloudSync();
+    });
+  }
+
+  function parseLiftNotesText(rawText) {
+    const lines = rawText.split(/\r?\n/);
+    const parsed = [];
+    let skipped = 0;
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+
+      // Match "Exercise Name - 60 kg optional note" or "Exercise Name: 25"
+      const match = line.match(/^(.+?)\s*[-–—:]\s*(\d+(?:\.\d{1,2})?)\s*(kg|kgs|lb|lbs|lvl|level)?(.*)$/i);
+      if (!match) {
+        skipped++;
+        continue;
+      }
+
+      let name = match[1].trim();
+      const weight = parseFloat(match[2]);
+      const rawUnit = (match[3] || "").toLowerCase();
+      let tail = (match[4] || "").replace(/^[\s/,;-]+|[\s/,;-]+$/g, "").trim();
+
+      if (!name || Number.isNaN(weight)) {
+        skipped++;
+        continue;
+      }
+
+      const unit = rawUnit.startsWith("lb")
+        ? "lbs"
+        : rawUnit.startsWith("kg")
+          ? "kg"
+          : rawUnit.startsWith("l")
+            ? "level"
+            : "level";
+
+      // Pull out parenthesized rep scheme like "(8, 15, 8)" if present
+      let repsSets = "";
+      const repParen = name.match(/\(([\d,\sx×-]+)\)/i);
+      if (repParen) {
+        repsSets = repParen[1].trim();
+        name = name.replace(repParen[0], "").replace(/\s{2,}/g, " ").trim();
+      }
+
+      parsed.push({
+        exercise_name: name,
+        category: guessCategory(name),
+        weight: Math.round(weight * 100) / 100,
+        unit,
+        reps_sets: repsSets,
+        note: tail,
+      });
+    }
+
+    return { parsed, skipped };
+  }
+
+  function updateLiftImportPreview() {
+    const raw = dom.liftNotesPasteInput.value;
+    const { parsed, skipped } = parseLiftNotesText(raw);
+    state.parsedLiftImports = parsed;
+
+    if (!raw.trim()) {
+      dom.liftImportPreviewSection.classList.add("hidden");
+      dom.confirmLiftImportBtn.disabled = true;
+      return;
+    }
+
+    dom.liftImportPreviewSection.classList.remove("hidden");
+    dom.liftImportPreviewCount.textContent = `${parsed.length} ${parsed.length === 1 ? "lift" : "lifts"} recognized`;
+    dom.liftImportSkippedCount.textContent = skipped > 0 ? `${skipped} line${skipped === 1 ? "" : "s"} skipped` : "";
+    dom.confirmLiftImportBtn.disabled = parsed.length === 0;
+
+    dom.liftImportPreviewList.innerHTML = parsed
+      .slice(0, 50)
+      .map(
+        (item) => `
+        <div class="preview-row">
+          <span>${escapeHtml(item.category)}</span>
+          <span>${escapeHtml(formatLiftWeight(item.weight, item.unit))}</span>
+          <span>${escapeHtml(item.exercise_name)}${item.note ? ` · ${escapeHtml(item.note)}` : ""}</span>
+        </div>
+      `
+      )
+      .join("");
+  }
+
+  function confirmLiftImport() {
+    if (state.parsedLiftImports.length === 0) return;
+    const entryDate = dom.liftImportDate.value || todayISO();
+    const ts = new Date().toISOString();
+    let count = 0;
+
+    state.parsedLiftImports.forEach((item) => {
+      state.lifts.push({
+        id: generateId(),
+        exercise_name: item.exercise_name,
+        category: item.category,
+        weight: item.weight,
+        unit: item.unit,
+        reps_sets: item.reps_sets,
+        entry_date: entryDate,
+        note: item.note,
+        created_at: ts,
+        updated_at: ts,
+        deleted_at: null,
+      });
+      count++;
+    });
+
+    saveLocalData();
+    renderAll();
+    scheduleCloudSync();
+    closeModal("lift-import-modal");
+    dom.liftNotesPasteInput.value = "";
+    state.parsedLiftImports = [];
+    showToast(`Imported ${count} ${count === 1 ? "lift" : "lifts"}`);
+  }
+
+  function exportLiftsCsv() {
+    const asc = activeLiftsAsc();
+    if (asc.length === 0) {
+      showToast("No lift entries to export yet");
+      return;
+    }
+    const header = ["date", "exercise", "category", "weight", "unit", "reps_sets", "note"];
+    const rows = asc.map((l) => [
+      l.entry_date,
+      `"${String(l.exercise_name || "").replace(/"/g, '""')}"`,
+      l.category || "Other",
+      l.weight,
+      l.unit || "kg",
+      `"${String(l.reps_sets || "").replace(/"/g, '""')}"`,
+      `"${String(l.note || "").replace(/"/g, '""')}"`,
+    ]);
+    const csv = [header.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `weightlog-lifts-${todayISO()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast("Exported lifting CSV");
+  }
+
+  // =========================================================================
+  // BODY WEIGHT: Rendering (Units, Summary, Entries, Chart)
   // =========================================================================
   function renderUnits() {
     const unit = state.prefs.unit;
@@ -375,6 +1128,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
 
   function renderSummary() {
     const asc = activeEntriesAsc();
+    dom.bodyCountPill.textContent = String(asc.length);
     const withAvg = computeMovingAverage(asc, 7);
     const latest = withAvg[withAvg.length - 1] || null;
     const prev = withAvg[withAvg.length - 2] || null;
@@ -411,7 +1165,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
       }
     }
 
-    // Goal card
     const goalKg = state.prefs.goal_weight_kg;
     if (goalKg && Number(goalKg) > 0) {
       dom.statGoal.textContent = formatWeight(goalKg);
@@ -481,14 +1234,13 @@ create policy "Users can update own preferences" on public.user_preferences for 
       return;
     }
 
-    // Build lookup of previous entry for delta badge
     const asc = activeEntriesAsc();
     const prevMap = new Map();
     for (let i = 1; i < asc.length; i++) {
       prevMap.set(asc[i].id, Number(asc[i].weight_kg) - Number(asc[i - 1].weight_kg));
     }
 
-    const html = filtered
+    dom.entriesList.innerHTML = filtered
       .map((entry) => {
         const delta = prevMap.has(entry.id) ? prevMap.get(entry.id) : null;
         let deltaHtml = `<span class="delta-badge neutral entry-delta">—</span>`;
@@ -516,13 +1268,8 @@ create policy "Users can update own preferences" on public.user_preferences for 
         `;
       })
       .join("");
-
-    dom.entriesList.innerHTML = html;
   }
 
-  // =========================================================================
-  // Custom Responsive Interactive SVG Chart
-  // =========================================================================
   function renderChart() {
     const asc = activeEntriesAsc();
     const withAvg = computeMovingAverage(asc, 7);
@@ -537,7 +1284,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
     dom.chartEmpty.classList.add("hidden");
     dom.trendSvg.classList.remove("hidden");
 
-    // Filter by selected range
     let series = withAvg;
     if (state.chartRange !== "all") {
       const days = Number(state.chartRange);
@@ -577,10 +1323,8 @@ create policy "Users can update own preferences" on public.user_preferences for 
       if (maxT === minT) return pad.left + plotW / 2;
       return pad.left + ((t - minT) / (maxT - minT)) * plotW;
     };
-
     const yScale = (v) => pad.top + plotH - ((v - minVal) / (maxVal - minVal)) * plotH;
 
-    // Build SVG parts
     const parts = [];
     parts.push(`<defs>
       <linearGradient id="avgAreaGrad" x1="0" y1="0" x2="0" y2="1">
@@ -589,49 +1333,33 @@ create policy "Users can update own preferences" on public.user_preferences for 
       </linearGradient>
     </defs>`);
 
-    // Horizontal grid lines & Y labels
     const yTicks = 4;
     for (let i = 0; i <= yTicks; i++) {
       const val = minVal + ((maxVal - minVal) * i) / yTicks;
       const y = yScale(val);
-      parts.push(
-        `<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${width - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1" />`
-      );
-      parts.push(
-        `<text x="${pad.left - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="11">${val.toFixed(1)}</text>`
-      );
+      parts.push(`<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${width - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1" />`);
+      parts.push(`<text x="${pad.left - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="11">${val.toFixed(1)}</text>`);
     }
 
-    // X-axis date labels (up to 5 evenly spaced)
     const xLabelCount = Math.min(series.length, width < 480 ? 3 : 5);
     if (xLabelCount === 1) {
       const x = xScale(times[0]);
-      parts.push(
-        `<text x="${x.toFixed(1)}" y="${height - 8}" text-anchor="middle" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="11">${escapeHtml(formatShortDate(series[0].entry_date))}</text>`
-      );
+      parts.push(`<text x="${x.toFixed(1)}" y="${height - 8}" text-anchor="middle" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="11">${escapeHtml(formatShortDate(series[0].entry_date))}</text>`);
     } else {
       for (let i = 0; i < xLabelCount; i++) {
         const idx = Math.round((i * (series.length - 1)) / (xLabelCount - 1));
         const x = xScale(times[idx]);
         const anchor = i === 0 ? "start" : i === xLabelCount - 1 ? "end" : "middle";
-        parts.push(
-          `<text x="${x.toFixed(1)}" y="${height - 8}" text-anchor="${anchor}" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="11">${escapeHtml(formatShortDate(series[idx].entry_date))}</text>`
-        );
+        parts.push(`<text x="${x.toFixed(1)}" y="${height - 8}" text-anchor="${anchor}" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="11">${escapeHtml(formatShortDate(series[idx].entry_date))}</text>`);
       }
     }
 
-    // Goal dashed line
     if (goalVal !== null) {
       const gy = yScale(goalVal);
-      parts.push(
-        `<line x1="${pad.left}" y1="${gy.toFixed(1)}" x2="${width - pad.right}" y2="${gy.toFixed(1)}" stroke="var(--chart-goal)" stroke-width="1.5" stroke-dasharray="5 5" />`
-      );
-      parts.push(
-        `<text x="${width - pad.right}" y="${(gy - 6).toFixed(1)}" text-anchor="end" fill="var(--chart-goal)" font-family="var(--font-mono)" font-size="10.5" font-weight="500">Goal ${goalVal.toFixed(1)} ${unit}</text>`
-      );
+      parts.push(`<line x1="${pad.left}" y1="${gy.toFixed(1)}" x2="${width - pad.right}" y2="${gy.toFixed(1)}" stroke="var(--chart-goal)" stroke-width="1.5" stroke-dasharray="5 5" />`);
+      parts.push(`<text x="${width - pad.right}" y="${(gy - 6).toFixed(1)}" text-anchor="end" fill="var(--chart-goal)" font-family="var(--font-mono)" font-size="10.5" font-weight="500">Goal ${goalVal.toFixed(1)} ${unit}</text>`);
     }
 
-    // Coordinates
     const pts = series.map((d, i) => ({
       entry: d,
       x: xScale(times[i]),
@@ -639,36 +1367,26 @@ create policy "Users can update own preferences" on public.user_preferences for 
       yAvg: yScale(kgToDisplay(d.avg_kg, unit)),
     }));
 
-    // Subtle daily polyline
     if (pts.length > 1) {
       const dailyPath = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.yDaily.toFixed(1)}`).join(" ");
       parts.push(`<path d="${dailyPath}" fill="none" stroke="var(--chart-daily)" stroke-width="1.25" stroke-opacity="0.45" />`);
-
-      // Smooth 7-day average path (Catmull-Rom -> cubic Bezier)
       const avgPath = buildSmoothPath(pts.map((p) => ({ x: p.x, y: p.yAvg })));
       const areaPath = `${avgPath} L${pts[pts.length - 1].x.toFixed(1)},${(pad.top + plotH).toFixed(1)} L${pts[0].x.toFixed(1)},${(pad.top + plotH).toFixed(1)} Z`;
       parts.push(`<path d="${areaPath}" fill="url(#avgAreaGrad)" />`);
       parts.push(`<path d="${avgPath}" fill="none" stroke="var(--chart-avg)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />`);
     }
 
-    // Daily dots + invisible hit targets
     pts.forEach((p, idx) => {
-      parts.push(
-        `<circle cx="${p.x.toFixed(1)}" cy="${p.yDaily.toFixed(1)}" r="3.6" fill="var(--surface)" stroke="var(--chart-daily)" stroke-width="1.8" />`
-      );
-      parts.push(
-        `<circle class="chart-hit" data-idx="${idx}" cx="${p.x.toFixed(1)}" cy="${p.yDaily.toFixed(1)}" r="14" fill="transparent" style="cursor:pointer" />`
-      );
+      parts.push(`<circle cx="${p.x.toFixed(1)}" cy="${p.yDaily.toFixed(1)}" r="3.6" fill="var(--surface)" stroke="var(--chart-daily)" stroke-width="1.8" />`);
+      parts.push(`<circle class="chart-hit" data-idx="${idx}" cx="${p.x.toFixed(1)}" cy="${p.yDaily.toFixed(1)}" r="14" fill="transparent" style="cursor:pointer" />`);
     });
 
     dom.trendSvg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     dom.trendSvg.innerHTML = parts.join("");
 
-    // Bind tooltip hover
     dom.trendSvg.querySelectorAll(".chart-hit").forEach((circle) => {
       const showTip = () => {
-        const idx = Number(circle.getAttribute("data-idx"));
-        const p = pts[idx];
+        const p = pts[Number(circle.getAttribute("data-idx"))];
         if (!p) return;
         const noteLine = p.entry.note ? `<div style="opacity:0.8;max-width:200px;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(p.entry.note)}</div>` : "";
         dom.chartTooltip.innerHTML = `
@@ -684,9 +1402,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
       circle.addEventListener("click", showTip);
     });
 
-    dom.trendSvg.onmouseleave = () => {
-      dom.chartTooltip.classList.add("hidden");
-    };
+    dom.trendSvg.onmouseleave = () => dom.chartTooltip.classList.add("hidden");
   }
 
   function buildSmoothPath(points) {
@@ -709,6 +1425,8 @@ create policy "Users can update own preferences" on public.user_preferences for 
 
   function renderAll() {
     renderUnits();
+    renderLiftsBoard();
+    renderLiftDetail();
     renderSummary();
     renderChart();
     renderEntries();
@@ -716,7 +1434,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
   }
 
   // =========================================================================
-  // CRUD Operations
+  // BODY WEIGHT CRUD
   // =========================================================================
   function handleFormSubmit(e) {
     e.preventDefault();
@@ -797,7 +1515,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
   function resetFormMode() {
     state.editingId = null;
     dom.editingEntryId.value = "";
-    dom.quickLogHeading.textContent = "Log today's weight";
+    dom.quickLogHeading.textContent = "Log today's body weight";
     dom.submitBtnText.textContent = "Log Weight";
     dom.cancelEditBtn.classList.add("hidden");
     dom.weightInput.value = "";
@@ -875,7 +1593,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
   }
 
   // =========================================================================
-  // Notes App Importer
+  // Body Weight Notes App Importer
   // =========================================================================
   const MONTHS = {
     jan: 1, january: 1,
@@ -905,14 +1623,12 @@ create policy "Users can update own preferences" on public.user_preferences for 
       let working = line;
       let entryDate = null;
 
-      // 1) ISO date: YYYY-MM-DD or YYYY/MM/DD
       const isoMatch = working.match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
       if (isoMatch) {
         entryDate = makeValidISO(Number(isoMatch[1]), Number(isoMatch[2]), Number(isoMatch[3]));
         working = working.replace(isoMatch[0], " ");
       }
 
-      // 2) Month name first: "Dec 12, 2026" or "Dec 12"
       if (!entryDate) {
         const m1 = working.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(20\d{2}))?\b/i);
         if (m1) {
@@ -924,7 +1640,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
         }
       }
 
-      // 3) Day first with month name: "12 Dec 2026" or "12 Dec"
       if (!entryDate) {
         const m2 = working.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?(?:,?\s*(20\d{2}))?\b/i);
         if (m2) {
@@ -936,7 +1651,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
         }
       }
 
-      // 4) Slash/dash numeric date: MM/DD/YYYY, DD/MM/YYYY, or MM/DD
       if (!entryDate) {
         const slashMatch = working.match(/\b(\d{1,2})[/.-](\d{1,2})(?:[/.-](20\d{2}|\d{2}))?\b/);
         if (slashMatch) {
@@ -946,7 +1660,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
           if (slashMatch[3]) {
             year = slashMatch[3].length === 2 ? 2000 + Number(slashMatch[3]) : Number(slashMatch[3]);
           }
-          // If first number > 12, treat as DD/MM; otherwise MM/DD
           const month = a > 12 ? b : a;
           const day = a > 12 ? a : b;
           entryDate = makeValidISO(year, month, day);
@@ -959,7 +1672,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
         continue;
       }
 
-      // Extract weight with optional unit
       const weightMatch = working.match(/(\d{2,3}(?:\.\d{1,2})?)\s*(kg|kgs|kilograms?|lb|lbs|pounds?)?\b/i);
       if (!weightMatch) {
         skipped++;
@@ -1052,9 +1764,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
     showToast(`Imported ${count} ${count === 1 ? "entry" : "entries"}`);
   }
 
-  // =========================================================================
-  // CSV Export
-  // =========================================================================
   function exportCsv() {
     const asc = activeEntriesAsc();
     if (asc.length === 0) {
@@ -1073,7 +1782,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `weightlog-${todayISO()}.csv`;
+    a.download = `weightlog-body-${todayISO()}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -1082,7 +1791,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
   }
 
   // =========================================================================
-  // Supabase Client & Cloud Sync
+  // Supabase Client & Two-Way Cloud Sync (Body Weight + Lifting + Prefs)
   // =========================================================================
   function renderSyncStatus() {
     const pill = dom.openSyncBtn;
@@ -1103,7 +1812,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
       dom.formModeHint.textContent = "Saved locally — connect Supabase for cloud sync";
     }
 
-    // Update modal UI
     const hasClient = Boolean(state.supabaseClient);
     dom.supabaseConnBadge.textContent = hasClient ? "Connected" : "Not configured";
     dom.supabaseConnBadge.classList.toggle("connected", hasClient);
@@ -1183,6 +1891,35 @@ create policy "Users can update own preferences" on public.user_preferences for 
     }, 600);
   }
 
+  function mergeCollection(localItems, remoteItems, normalizeRemote) {
+    const mergedMap = new Map();
+    for (const local of localItems) mergedMap.set(local.id, { ...local });
+    const remoteMap = new Map((remoteItems || []).map((r) => [r.id, r]));
+    const toPush = [];
+
+    for (const remote of remoteItems || []) {
+      const normalized = normalizeRemote(remote);
+      const local = mergedMap.get(remote.id);
+      if (!local) {
+        mergedMap.set(remote.id, normalized);
+      } else {
+        const localTime = new Date(local.updated_at || 0).getTime();
+        const remoteTime = new Date(normalized.updated_at || 0).getTime();
+        if (remoteTime > localTime) {
+          mergedMap.set(remote.id, normalized);
+        } else if (localTime > remoteTime) {
+          toPush.push(local);
+        }
+      }
+    }
+
+    for (const local of localItems) {
+      if (!remoteMap.has(local.id)) toPush.push(local);
+    }
+
+    return { merged: Array.from(mergedMap.values()), toPush };
+  }
+
   async function syncWithSupabase() {
     if (!state.supabaseClient || !state.session?.user) return;
 
@@ -1192,64 +1929,25 @@ create policy "Users can update own preferences" on public.user_preferences for 
     renderSyncStatus();
 
     try {
-      // 1. Fetch remote weight_entries
+      // 1. Sync weight_entries
       const { data: remoteEntries, error: fetchErr } = await state.supabaseClient
         .from("weight_entries")
         .select("*")
         .eq("user_id", userId);
-
       if (fetchErr) throw fetchErr;
 
-      // 2. Merge local and remote by id using updated_at (last-write-wins)
-      const mergedMap = new Map();
-      for (const local of state.entries) {
-        mergedMap.set(local.id, { ...local });
-      }
+      const weightMerge = mergeCollection(state.entries, remoteEntries, (r) => ({
+        id: r.id,
+        entry_date: r.entry_date,
+        weight_kg: Number(r.weight_kg),
+        note: r.note || "",
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+        deleted_at: r.deleted_at || null,
+      }));
 
-      const toPush = [];
-      const remoteMap = new Map((remoteEntries || []).map((r) => [r.id, r]));
-
-      for (const remote of remoteEntries || []) {
-        const local = mergedMap.get(remote.id);
-        if (!local) {
-          mergedMap.set(remote.id, {
-            id: remote.id,
-            entry_date: remote.entry_date,
-            weight_kg: Number(remote.weight_kg),
-            note: remote.note || "",
-            created_at: remote.created_at,
-            updated_at: remote.updated_at,
-            deleted_at: remote.deleted_at || null,
-          });
-        } else {
-          const localTime = new Date(local.updated_at || 0).getTime();
-          const remoteTime = new Date(remote.updated_at || 0).getTime();
-          if (remoteTime > localTime) {
-            mergedMap.set(remote.id, {
-              id: remote.id,
-              entry_date: remote.entry_date,
-              weight_kg: Number(remote.weight_kg),
-              note: remote.note || "",
-              created_at: remote.created_at,
-              updated_at: remote.updated_at,
-              deleted_at: remote.deleted_at || null,
-            });
-          } else if (localTime > remoteTime) {
-            toPush.push(local);
-          }
-        }
-      }
-
-      // Local-only entries not yet in remote
-      for (const local of state.entries) {
-        if (!remoteMap.has(local.id)) {
-          toPush.push(local);
-        }
-      }
-
-      // 3. Upsert local changes to Supabase
-      if (toPush.length > 0) {
-        const payload = toPush.map((e) => ({
+      if (weightMerge.toPush.length > 0) {
+        const payload = weightMerge.toPush.map((e) => ({
           id: e.id,
           user_id: userId,
           entry_date: e.entry_date,
@@ -1259,21 +1957,70 @@ create policy "Users can update own preferences" on public.user_preferences for 
           updated_at: e.updated_at || new Date().toISOString(),
           deleted_at: e.deleted_at || null,
         }));
-
         const { error: upsertErr } = await state.supabaseClient
           .from("weight_entries")
           .upsert(payload, { onConflict: "id" });
-
         if (upsertErr) throw upsertErr;
       }
+      state.entries = weightMerge.merged;
 
-      // 4. Sync user_preferences (unit + goal)
+      // 2. Sync lift_entries
+      let liftWarning = "";
+      const { data: remoteLifts, error: liftFetchErr } = await state.supabaseClient
+        .from("lift_entries")
+        .select("*")
+        .eq("user_id", userId);
+
+      if (liftFetchErr) {
+        if (String(liftFetchErr.message || "").toLowerCase().includes("lift_entries")) {
+          liftWarning = "Body weight synced. Run the updated SQL schema in Supabase to enable lifting sync.";
+        } else {
+          throw liftFetchErr;
+        }
+      } else {
+        const liftMerge = mergeCollection(state.lifts, remoteLifts, (r) => ({
+          id: r.id,
+          exercise_name: r.exercise_name,
+          category: r.category || "Other",
+          weight: Number(r.weight),
+          unit: r.unit || "kg",
+          reps_sets: r.reps_sets || "",
+          entry_date: r.entry_date,
+          note: r.note || "",
+          created_at: r.created_at,
+          updated_at: r.updated_at,
+          deleted_at: r.deleted_at || null,
+        }));
+
+        if (liftMerge.toPush.length > 0) {
+          const payload = liftMerge.toPush.map((l) => ({
+            id: l.id,
+            user_id: userId,
+            exercise_name: l.exercise_name,
+            category: l.category || "Other",
+            weight: Number(l.weight),
+            unit: l.unit || "kg",
+            reps_sets: l.reps_sets || "",
+            entry_date: l.entry_date,
+            note: l.note || "",
+            created_at: l.created_at || new Date().toISOString(),
+            updated_at: l.updated_at || new Date().toISOString(),
+            deleted_at: l.deleted_at || null,
+          }));
+          const { error: liftUpsertErr } = await state.supabaseClient
+            .from("lift_entries")
+            .upsert(payload, { onConflict: "id" });
+          if (liftUpsertErr) throw liftUpsertErr;
+        }
+        state.lifts = liftMerge.merged;
+      }
+
+      // 3. Sync user_preferences
       const { data: remotePref, error: prefFetchErr } = await state.supabaseClient
         .from("user_preferences")
         .select("*")
         .eq("user_id", userId)
         .maybeSingle();
-
       if (prefFetchErr) throw prefFetchErr;
 
       const localPrefTime = new Date(state.prefs.updated_at || 0).getTime();
@@ -1300,12 +2047,10 @@ create policy "Users can update own preferences" on public.user_preferences for 
         if (prefUpsertErr) throw prefUpsertErr;
       }
 
-      state.entries = Array.from(mergedMap.values());
       saveLocalData();
-
-      state.syncState = "synced";
+      state.syncState = liftWarning ? "error" : "synced";
       state.lastSyncedAt = new Date();
-      dom.syncFeedback.textContent = "All changes synced.";
+      dom.syncFeedback.textContent = liftWarning || "All body weight & lifting entries synced.";
       renderAll();
     } catch (err) {
       console.error("Sync failed:", err);
@@ -1326,20 +2071,22 @@ create policy "Users can update own preferences" on public.user_preferences for 
   // =========================================================================
   function openModal(id) {
     const el = $(id);
-    if (!el) return;
-    el.classList.remove("hidden");
+    if (el) el.classList.remove("hidden");
   }
 
   function closeModal(id) {
     const el = $(id);
-    if (!el) return;
-    el.classList.add("hidden");
+    if (el) el.classList.add("hidden");
   }
 
   // =========================================================================
   // Event Bindings
   // =========================================================================
   function bindEvents() {
+    // Primary Mode Tabs
+    dom.tabModeLifting.addEventListener("click", () => setMode("lifting"));
+    dom.tabModeBody.addEventListener("click", () => setMode("body"));
+
     // Unit toggle
     [dom.unitKgBtn, dom.unitLbsBtn].forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1359,11 +2106,93 @@ create policy "Users can update own preferences" on public.user_preferences for 
       applyTheme(curr === "dark" ? "light" : "dark");
     });
 
-    // Quick log form
+    // Lifting form & auto-category
+    dom.liftExerciseInput.addEventListener("blur", () => {
+      const val = dom.liftExerciseInput.value.trim();
+      if (!val || state.editingLiftId) return;
+      const existing = getExerciseSummaries().find((s) => s.key === val.toLowerCase());
+      if (existing) {
+        dom.liftCategorySelect.value = existing.category;
+        dom.liftUnitSelect.value = existing.latest.unit || "kg";
+      } else {
+        dom.liftCategorySelect.value = guessCategory(val);
+      }
+    });
+    dom.liftForm.addEventListener("submit", handleLiftFormSubmit);
+    dom.cancelLiftEditBtn.addEventListener("click", () => {
+      resetLiftFormMode();
+      dom.liftExerciseInput.value = "";
+      dom.liftWeightInput.value = "";
+      dom.liftRepsInput.value = "";
+      dom.liftNoteInput.value = "";
+    });
+
+    // Lifting category filters & search
+    document.querySelectorAll(".cat-filter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".cat-filter-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.liftCategoryFilter = btn.getAttribute("data-cat");
+        renderLiftsBoard();
+      });
+    });
+
+    dom.liftSearchInput.addEventListener("input", (e) => {
+      state.liftSearchQuery = e.target.value;
+      renderLiftsBoard();
+    });
+
+    dom.exportLiftsCsvBtn.addEventListener("click", exportLiftsCsv);
+
+    // Lifting board clicks
+    dom.liftsBoardGrid.addEventListener("click", (e) => {
+      const bumpBtn = e.target.closest("button[data-bump]");
+      if (bumpBtn) {
+        e.stopPropagation();
+        prefillLiftFormForExercise(bumpBtn.getAttribute("data-bump"));
+        return;
+      }
+      const tile = e.target.closest(".lift-tile");
+      if (!tile) return;
+      const exName = tile.getAttribute("data-exercise");
+      state.selectedExercise = exName;
+      renderLiftsBoard();
+      renderLiftDetail();
+      dom.liftDetailCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+
+    dom.quickLogSelectedBtn.addEventListener("click", () => {
+      if (state.selectedExercise) prefillLiftFormForExercise(state.selectedExercise);
+    });
+    dom.closeLiftDetailBtn.addEventListener("click", () => {
+      state.selectedExercise = null;
+      renderLiftsBoard();
+      renderLiftDetail();
+    });
+
+    // Lift history edit/delete
+    dom.liftHistoryList.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-lift-action]");
+      if (!btn) return;
+      const action = btn.getAttribute("data-lift-action");
+      const id = btn.getAttribute("data-id");
+      if (action === "edit") startEditLift(id);
+      if (action === "delete") deleteLift(id);
+    });
+
+    // Lift Import Modal
+    dom.openLiftImportBtn.addEventListener("click", () => {
+      dom.liftImportDate.value = todayISO();
+      openModal("lift-import-modal");
+      dom.liftNotesPasteInput.focus();
+    });
+    dom.liftNotesPasteInput.addEventListener("input", updateLiftImportPreview);
+    dom.confirmLiftImportBtn.addEventListener("click", confirmLiftImport);
+
+    // Body Weight form
     dom.weightForm.addEventListener("submit", handleFormSubmit);
     dom.cancelEditBtn.addEventListener("click", resetFormMode);
 
-    // Chart range buttons
     document.querySelectorAll(".range-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".range-btn").forEach((b) => b.classList.remove("active"));
@@ -1373,24 +2202,22 @@ create policy "Users can update own preferences" on public.user_preferences for 
       });
     });
 
-    // Resize redraw for SVG chart
     let resizeTimer = null;
     window.addEventListener("resize", () => {
       clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(renderChart, 120);
+      resizeTimer = setTimeout(() => {
+        if (state.mode === "body") renderChart();
+        else if (state.selectedExercise) renderLiftDetail();
+      }, 120);
     });
 
-    // Sample data
     dom.loadSampleBtn.addEventListener("click", loadSampleData);
-
-    // Search & Export
     dom.searchInput.addEventListener("input", (e) => {
       state.searchQuery = e.target.value;
       renderEntries();
     });
     dom.exportCsvBtn.addEventListener("click", exportCsv);
 
-    // Entries list delegation
     dom.entriesList.addEventListener("click", (e) => {
       const btn = e.target.closest("button[data-action]");
       if (!btn) return;
@@ -1438,7 +2265,7 @@ create policy "Users can update own preferences" on public.user_preferences for 
       showToast("Goal cleared");
     });
 
-    // Import Modal
+    // Body Import Modal
     dom.openImportBtn.addEventListener("click", () => {
       openModal("import-modal");
       dom.notesPasteInput.focus();
@@ -1481,7 +2308,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
       showToast("Disconnected from Supabase");
     });
 
-    // Auth tabs
     [dom.tabSignin, dom.tabSignup].forEach((tab) => {
       tab.addEventListener("click", () => {
         state.authMode = tab.getAttribute("data-auth-mode");
@@ -1572,7 +2398,6 @@ create policy "Users can update own preferences" on public.user_preferences for 
       }
     });
 
-    // Modal close buttons & backdrop clicks
     document.querySelectorAll("[data-close]").forEach((btn) => {
       btn.addEventListener("click", () => closeModal(btn.getAttribute("data-close")));
     });
@@ -1596,9 +2421,13 @@ create policy "Users can update own preferences" on public.user_preferences for 
   function init() {
     initTheme();
     loadLocalData();
-    dom.dateInput.value = todayISO();
+    const today = todayISO();
+    dom.dateInput.value = today;
+    dom.liftDateInput.value = today;
+    dom.liftImportDate.value = today;
     bindEvents();
     renderAll();
+    setMode(state.mode);
     initSupabaseFromConfig();
   }
 
