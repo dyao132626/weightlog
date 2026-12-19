@@ -22,7 +22,7 @@
     { exercise_name: "Bench Press", category: "Push", weight: 60, unit: "kg", reps_sets: "", note: "No Bar" },
     { exercise_name: "Incline Bench (Dumbbells)", category: "Push", weight: 20, unit: "kg", reps_sets: "", note: "Each" },
     { exercise_name: "Shoulder Dumbbells", category: "Push", weight: 17.5, unit: "kg", reps_sets: "", note: "Each" },
-    { exercise_name: "Lat Raises Cable", category: "Push", weight: 25, unit: "level", reps_sets: "", note: "Cable" },
+    { exercise_name: "Lat Raises Cable", category: "Push", weight: 25, unit: "kg", reps_sets: "", note: "Cable" },
     { exercise_name: "Lat Machine", category: "Pull", weight: 90, unit: "kg", reps_sets: "", note: "" },
     { exercise_name: "Low Row (One Side)", category: "Pull", weight: 30, unit: "kg", reps_sets: "", note: "One Side" },
     { exercise_name: "Overhead Triceps Cable", category: "Arms", weight: 30, unit: "kg", reps_sets: "", note: "Cable" },
@@ -34,9 +34,9 @@
     { exercise_name: "Leg Curl", category: "Legs", weight: 85, unit: "kg", reps_sets: "", note: "" },
     { exercise_name: "Leg Extension", category: "Legs", weight: 190, unit: "kg", reps_sets: "", note: "" },
     { exercise_name: "Squat", category: "Legs", weight: 50, unit: "kg", reps_sets: "", note: "Each side (No Bar)" },
-    { exercise_name: "External Rotator", category: "Rotators", weight: 20, unit: "level", reps_sets: "", note: "" },
-    { exercise_name: "Internal Rotator", category: "Rotators", weight: 35, unit: "level", reps_sets: "", note: "" },
-    { exercise_name: "External Diagonal", category: "Rotators", weight: 20, unit: "level", reps_sets: "", note: "" },
+    { exercise_name: "External Rotator", category: "Rotators", weight: 20, unit: "kg", reps_sets: "", note: "" },
+    { exercise_name: "Internal Rotator", category: "Rotators", weight: 35, unit: "kg", reps_sets: "", note: "" },
+    { exercise_name: "External Diagonal", category: "Rotators", weight: 20, unit: "kg", reps_sets: "", note: "" },
     { exercise_name: "Incline Crunches", category: "Core", weight: 7.5, unit: "kg", reps_sets: "", note: "" },
     { exercise_name: "Leg Raises", category: "Core", weight: 5, unit: "kg", reps_sets: "", note: "" },
   ];
@@ -324,14 +324,14 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
   function formatLiftWeight(weight, unit) {
     const num = Number(weight);
     const clean = Number.isInteger(num) ? String(num) : String(Math.round(num * 100) / 100);
-    if (unit === "level") return `${clean} lvl`;
-    return `${clean} ${unit || "kg"}`;
+    const u = unit === "lbs" ? "lbs" : "kg";
+    return `${clean} ${u}`;
   }
 
   function formatLiftDelta(delta, unit) {
     const rounded = Math.round(delta * 100) / 100;
     const sign = rounded > 0 ? "+" : "";
-    const u = unit === "level" ? "lvl" : unit || "kg";
+    const u = unit === "lbs" ? "lbs" : "kg";
     return `${sign}${rounded} ${u}`;
   }
 
@@ -414,7 +414,18 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
       const rawLifts = localStorage.getItem(STORAGE_KEYS.LIFTS);
       if (rawLifts) {
         const parsed = JSON.parse(rawLifts);
-        if (Array.isArray(parsed)) state.lifts = parsed;
+        if (Array.isArray(parsed)) {
+          let migrated = false;
+          const now = new Date().toISOString();
+          state.lifts = parsed.map((l) => {
+            if (l && l.unit === "level") {
+              migrated = true;
+              return { ...l, unit: "kg", updated_at: now };
+            }
+            return l;
+          });
+          if (migrated) localStorage.setItem(STORAGE_KEYS.LIFTS, JSON.stringify(state.lifts));
+        }
       }
     } catch (_) {
       state.lifts = [];
@@ -938,13 +949,7 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
         continue;
       }
 
-      const unit = rawUnit.startsWith("lb")
-        ? "lbs"
-        : rawUnit.startsWith("kg")
-          ? "kg"
-          : rawUnit.startsWith("l")
-            ? "level"
-            : "level";
+      const unit = rawUnit.startsWith("lb") ? "lbs" : "kg";
 
       // Pull out parenthesized rep scheme like "(8, 15, 8)" if present
       let repsSets = "";
