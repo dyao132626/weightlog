@@ -97,7 +97,7 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
   // Application State
   // =========================================================================
   const state = {
-    mode: "lifting", // 'lifting' | 'body'
+    mode: "overview", // 'overview' | 'lifting' | 'body'
     entries: [], // body weight entries
     lifts: [], // lifting entries
     prefs: {
@@ -143,12 +143,40 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
     themeIconSun: $("theme-icon-sun"),
 
     // Mode tabs
+    tabModeOverview: $("tab-mode-overview"),
     tabModeLifting: $("tab-mode-lifting"),
     tabModeBody: $("tab-mode-body"),
     liftingCountPill: $("lifting-count-pill"),
     bodyCountPill: $("body-count-pill"),
+    viewOverview: $("view-overview"),
     viewLifting: $("view-lifting"),
     viewBody: $("view-body"),
+
+    // Overview DOM
+    overviewDate: $("overview-date"),
+    overviewGreeting: $("overview-greeting"),
+    ovLogLiftBtn: $("ov-log-lift-btn"),
+    ovLogWeightBtn: $("ov-log-weight-btn"),
+    ovKpiBodyBtn: $("ov-kpi-body-btn"),
+    ovKpiLoadBtn: $("ov-kpi-load-btn"),
+    ovKpiTopBtn: $("ov-kpi-top-btn"),
+    ovBodyWeight: $("ov-body-weight"),
+    ovBodyDelta: $("ov-body-delta"),
+    ovBodySub: $("ov-body-sub"),
+    ovTotalLoad: $("ov-total-load"),
+    ovLiftsCountSub: $("ov-lifts-count-sub"),
+    ovTopLiftVal: $("ov-top-lift-val"),
+    ovTopLiftName: $("ov-top-lift-name"),
+    ovMuscleBars: $("ov-muscle-bars"),
+    ovPulseSubtitle: $("ov-pulse-subtitle"),
+    ovOpenBodyBtn: $("ov-open-body-btn"),
+    ovSparklineWrap: $("ov-sparkline-wrap"),
+    ovBodySparkline: $("ov-body-sparkline"),
+    ovBodyEmpty: $("ov-body-empty"),
+    ovEmptyWeightBtn: $("ov-empty-weight-btn"),
+    ovOpenLiftsBtn: $("ov-open-lifts-btn"),
+    ovTopLiftsList: $("ov-top-lifts-list"),
+    ovRecentList: $("ov-recent-list"),
 
     // Lifting DOM
     liftForm: $("lift-form"),
@@ -462,29 +490,14 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
       }
     } catch (_) {}
 
-    const savedMode = localStorage.getItem(STORAGE_KEYS.MODE);
-    if (savedMode === "body" || savedMode === "lifting") {
-      state.mode = savedMode;
-    }
+    // Always open on Overview as the main screen
+    state.mode = "overview";
   }
 
   function saveLocalData() {
     localStorage.setItem(STORAGE_KEYS.ENTRIES, JSON.stringify(state.entries));
     localStorage.setItem(STORAGE_KEYS.LIFTS, JSON.stringify(state.lifts));
     localStorage.setItem(STORAGE_KEYS.PREFS, JSON.stringify(state.prefs));
-  }
-
-  function getSavedSupabaseConfig() {
-    const fileCfg = window.WEIGHTLOG_CONFIG || {};
-    let stored = {};
-    try {
-      stored = JSON.parse(localStorage.getItem(STORAGE_KEYS.SUPABASE) || "{}");
-    } catch (_) {}
-    return {
-      url: (stored.url || fileCfg.supabaseUrl || "").trim(),
-      anonKey: (stored.anonKey || fileCfg.supabaseAnonKey || "").trim(),
-      fromFile: !stored.url && Boolean(fileCfg.supabaseUrl),
-    };
   }
 
   // =========================================================================
@@ -510,18 +523,26 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
   }
 
   function setMode(mode) {
-    state.mode = mode === "body" ? "body" : "lifting";
-    localStorage.setItem(STORAGE_KEYS.MODE, state.mode);
+    state.mode = mode === "body" || mode === "lifting" ? mode : "overview";
+    const isOverview = state.mode === "overview";
     const isLifting = state.mode === "lifting";
+    const isBody = state.mode === "body";
+
+    dom.viewOverview.classList.toggle("hidden", !isOverview);
     dom.viewLifting.classList.toggle("hidden", !isLifting);
-    dom.viewBody.classList.toggle("hidden", isLifting);
+    dom.viewBody.classList.toggle("hidden", !isBody);
+
+    dom.tabModeOverview.classList.toggle("active", isOverview);
+    dom.tabModeOverview.setAttribute("aria-selected", String(isOverview));
     dom.tabModeLifting.classList.toggle("active", isLifting);
     dom.tabModeLifting.setAttribute("aria-selected", String(isLifting));
-    dom.tabModeBody.classList.toggle("active", !isLifting);
-    dom.tabModeBody.setAttribute("aria-selected", String(!isLifting));
+    dom.tabModeBody.classList.toggle("active", isBody);
+    dom.tabModeBody.setAttribute("aria-selected", String(isBody));
 
     // Re-render charts after tab becomes visible so SVG width is accurate
-    if (isLifting) {
+    if (isOverview) {
+      renderOverview();
+    } else if (isLifting) {
       if (state.selectedExercise) renderLiftDetail();
     } else {
       renderChart();
@@ -1375,6 +1396,262 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
     return d;
   }
 
+  // =========================================================================
+  // OVERVIEW: Minimalistic Editorial Visualizations
+  // =========================================================================
+  function renderOverview() {
+    const now = new Date();
+    dom.overviewDate.textContent = now.toLocaleDateString(undefined, {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+    dom.overviewGreeting.textContent = state.profileName
+      ? `${state.profileName}'s Training Snapshot`
+      : "Your Training Snapshot";
+
+    // 1. Body Weight KPI
+    const bodyAsc = activeEntriesAsc();
+    const bodyWithAvg = computeMovingAverage(bodyAsc, 7);
+    const latestBody = bodyWithAvg[bodyWithAvg.length - 1] || null;
+    const prevBody = bodyWithAvg[bodyWithAvg.length - 2] || null;
+
+    if (latestBody) {
+      dom.ovBodyWeight.textContent = formatWeight(latestBody.weight_kg);
+      dom.ovBodySub.textContent = `7d avg ${formatWeight(latestBody.avg_kg)} · ${formatShortDate(latestBody.entry_date)}`;
+      if (prevBody) {
+        const diff = Number(latestBody.weight_kg) - Number(prevBody.weight_kg);
+        dom.ovBodyDelta.textContent = formatDelta(diff);
+        dom.ovBodyDelta.className = `delta-badge ${diff < -0.04 ? "down" : diff > 0.04 ? "up" : "neutral"}`;
+        dom.ovBodyDelta.classList.remove("hidden");
+      } else {
+        dom.ovBodyDelta.classList.add("hidden");
+      }
+    } else {
+      dom.ovBodyWeight.textContent = "—";
+      dom.ovBodyDelta.classList.add("hidden");
+      dom.ovBodySub.textContent = "Tap to log weigh-in";
+    }
+
+    // 2. Lifting KPIs
+    const summaries = getExerciseSummaries();
+    const totalLoad = summaries.reduce((acc, s) => acc + Number(s.latest.weight || 0), 0);
+    const roundedTotal = Math.round(totalLoad * 10) / 10;
+    dom.ovTotalLoad.textContent = summaries.length > 0 ? `${roundedTotal.toLocaleString()} kg` : "—";
+    dom.ovLiftsCountSub.textContent = `Across ${summaries.length} ${summaries.length === 1 ? "exercise" : "exercises"}`;
+
+    const sortedByWeight = [...summaries].sort((a, b) => Number(b.latest.weight) - Number(a.latest.weight));
+    const heaviest = sortedByWeight[0] || null;
+    if (heaviest) {
+      dom.ovTopLiftVal.textContent = formatLiftWeight(heaviest.latest.weight, heaviest.latest.unit);
+      dom.ovTopLiftName.textContent = heaviest.name;
+      dom.ovKpiTopBtn.setAttribute("data-exercise", heaviest.name);
+    } else {
+      dom.ovTopLiftVal.textContent = "—";
+      dom.ovTopLiftName.textContent = "No lifts logged";
+      dom.ovKpiTopBtn.removeAttribute("data-exercise");
+    }
+
+    // 3. Strength by Muscle Group Bars
+    const catTotals = new Map();
+    for (const s of summaries) {
+      const cat = s.category || "Other";
+      if (!catTotals.has(cat)) {
+        catTotals.set(cat, { category: cat, total: 0, count: 0, top: s });
+      }
+      const bucket = catTotals.get(cat);
+      bucket.total += Number(s.latest.weight || 0);
+      bucket.count += 1;
+      if (Number(s.latest.weight) > Number(bucket.top.latest.weight)) {
+        bucket.top = s;
+      }
+    }
+
+    const catList = Array.from(catTotals.values()).sort((a, b) => b.total - a.total);
+    const maxCatTotal = catList.length > 0 ? Math.max(...catList.map((c) => c.total), 1) : 1;
+
+    if (catList.length === 0) {
+      dom.ovMuscleBars.innerHTML = `<div class="ov-mini-empty"><p>No lifts logged yet.</p></div>`;
+    } else {
+      dom.ovMuscleBars.innerHTML = catList
+        .map((c) => {
+          const pct = Math.max(6, (c.total / maxCatTotal) * 100);
+          const totalClean = Math.round(c.total * 10) / 10;
+          return `
+            <div class="ov-bar-row" data-ov-cat="${escapeHtml(c.category)}" role="button" tabindex="0">
+              <div class="ov-bar-meta">
+                <span class="ov-bar-label">
+                  <span>${escapeHtml(c.category)}</span>
+                  <span class="ov-bar-sub">${c.count} ${c.count === 1 ? "lift" : "lifts"} · Top: ${escapeHtml(c.top.name)}</span>
+                </span>
+                <span class="ov-bar-val">${totalClean.toLocaleString()} kg</span>
+              </div>
+              <div class="ov-bar-track">
+                <div class="ov-bar-fill" style="width:${pct.toFixed(1)}%"></div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    // 4. Body Weight Pulse Sparkline
+    renderOverviewSparkline(bodyWithAvg);
+
+    // 5. Top 6 Working Lifts Leaderboard
+    const topLifts = sortedByWeight.slice(0, 6);
+    const maxLiftWeight = topLifts.length > 0 ? Math.max(...topLifts.map((l) => Number(l.latest.weight)), 1) : 1;
+
+    if (topLifts.length === 0) {
+      dom.ovTopLiftsList.innerHTML = `<div class="ov-mini-empty"><p>Log lifts to see your top working weights.</p></div>`;
+    } else {
+      dom.ovTopLiftsList.innerHTML = topLifts
+        .map((s) => {
+          const pct = Math.max(8, (Number(s.latest.weight) / maxLiftWeight) * 100);
+          return `
+            <div class="ov-bar-row" data-ov-exercise="${escapeHtml(s.name)}" role="button" tabindex="0">
+              <div class="ov-bar-meta">
+                <span class="ov-bar-label">
+                  <span>${escapeHtml(s.name)}</span>
+                  <span class="ov-bar-sub">${escapeHtml(s.category)}</span>
+                </span>
+                <span class="ov-bar-val">${escapeHtml(formatLiftWeight(s.latest.weight, s.latest.unit))}</span>
+              </div>
+              <div class="ov-bar-track">
+                <div class="ov-bar-fill muted" style="width:${pct.toFixed(1)}%"></div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    // 6. Recent Activity (Combined latest lifts & body weights)
+    const recentItems = [
+      ...activeLiftsAsc().map((l) => ({
+        type: "lift",
+        title: l.exercise_name,
+        sub: `${l.category} · ${formatShortDate(l.entry_date)}`,
+        val: formatLiftWeight(l.weight, l.unit),
+        sortKey: `${l.entry_date}|${l.updated_at || l.created_at || ""}`,
+        exercise: l.exercise_name,
+      })),
+      ...bodyAsc.map((b) => ({
+        type: "body",
+        title: "Body Weight",
+        sub: formatShortDate(b.entry_date),
+        val: formatWeight(b.weight_kg),
+        sortKey: `${b.entry_date}|${b.updated_at || b.created_at || ""}`,
+      })),
+    ]
+      .sort((a, b) => b.sortKey.localeCompare(a.sortKey))
+      .slice(0, 6);
+
+    if (recentItems.length === 0) {
+      dom.ovRecentList.innerHTML = `<div class="ov-mini-empty"><p>No activity yet.</p></div>`;
+    } else {
+      dom.ovRecentList.innerHTML = recentItems
+        .map(
+          (item) => `
+          <div class="ov-recent-item" data-ov-recent-type="${item.type}" ${item.exercise ? `data-ov-recent-ex="${escapeHtml(item.exercise)}"` : ""}>
+            <div class="ov-recent-left">
+              <span class="ov-recent-title">${escapeHtml(item.title)}</span>
+              <span class="ov-recent-sub">${escapeHtml(item.sub)}</span>
+            </div>
+            <span class="ov-recent-val">${escapeHtml(item.val)}</span>
+          </div>
+        `
+        )
+        .join("");
+    }
+  }
+
+  function renderOverviewSparkline(bodyWithAvg) {
+    if (bodyWithAvg.length === 0) {
+      dom.ovBodySparkline.classList.add("hidden");
+      dom.ovBodyEmpty.classList.remove("hidden");
+      dom.ovPulseSubtitle.textContent = "Track your weight over time";
+      return;
+    }
+
+    dom.ovBodySparkline.classList.remove("hidden");
+    dom.ovBodyEmpty.classList.add("hidden");
+
+    const series = bodyWithAvg.slice(-30);
+    const latest = series[series.length - 1];
+    const first = series[0];
+    const diff = Number(latest.weight_kg) - Number(first.weight_kg);
+    dom.ovPulseSubtitle.textContent =
+      series.length > 1
+        ? `Last ${series.length} entries · ${formatDelta(diff)}`
+        : `Logged ${formatDisplayDate(latest.entry_date)}`;
+
+    const width = Math.max(dom.ovSparklineWrap.clientWidth || 380, 260);
+    const height = 190;
+    const pad = { top: 18, right: 16, bottom: 26, left: 44 };
+    const plotW = width - pad.left - pad.right;
+    const plotH = height - pad.top - pad.bottom;
+
+    const unit = state.prefs.unit;
+    const vals = series.map((d) => kgToDisplay(d.avg_kg, unit));
+    const goalVal = state.prefs.goal_weight_kg ? kgToDisplay(state.prefs.goal_weight_kg, unit) : null;
+    const allVals = goalVal !== null ? [...vals, goalVal] : vals;
+
+    let minVal = Math.min(...allVals);
+    let maxVal = Math.max(...allVals);
+    const span = maxVal - minVal;
+    const margin = span < 1 ? 1.5 : span * 0.2;
+    minVal = Math.floor((minVal - margin) * 2) / 2;
+    maxVal = Math.ceil((maxVal + margin) * 2) / 2;
+    if (maxVal <= minVal) {
+      minVal -= 1;
+      maxVal += 1;
+    }
+
+    const xScale = (idx) => (series.length === 1 ? pad.left + plotW / 2 : pad.left + (idx / (series.length - 1)) * plotW);
+    const yScale = (v) => pad.top + plotH - ((v - minVal) / (maxVal - minVal)) * plotH;
+
+    const parts = [];
+    parts.push(`<defs>
+      <linearGradient id="ovPulseGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="var(--chart-avg)" stop-opacity="0.22"/>
+        <stop offset="100%" stop-color="var(--chart-avg)" stop-opacity="0.0"/>
+      </linearGradient>
+    </defs>`);
+
+    for (let i = 0; i <= 2; i++) {
+      const v = minVal + ((maxVal - minVal) * i) / 2;
+      const y = yScale(v);
+      parts.push(`<line x1="${pad.left}" y1="${y.toFixed(1)}" x2="${width - pad.right}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1" />`);
+      parts.push(`<text x="${pad.left - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="10.5">${v.toFixed(1)}</text>`);
+    }
+
+    if (goalVal !== null) {
+      const gy = yScale(goalVal);
+      parts.push(`<line x1="${pad.left}" y1="${gy.toFixed(1)}" x2="${width - pad.right}" y2="${gy.toFixed(1)}" stroke="var(--chart-goal)" stroke-width="1.3" stroke-dasharray="4 4" />`);
+    }
+
+    const pts = series.map((d, i) => ({ x: xScale(i), y: yScale(kgToDisplay(d.avg_kg, unit)) }));
+    if (pts.length > 1) {
+      const linePath = buildSmoothPath(pts);
+      const areaPath = `${linePath} L${pts[pts.length - 1].x.toFixed(1)},${(pad.top + plotH).toFixed(1)} L${pts[0].x.toFixed(1)},${(pad.top + plotH).toFixed(1)} Z`;
+      parts.push(`<path d="${areaPath}" fill="url(#ovPulseGrad)" />`);
+      parts.push(`<path d="${linePath}" fill="none" stroke="var(--chart-avg)" stroke-width="2.5" stroke-linecap="round" />`);
+    }
+
+    const lastPt = pts[pts.length - 1];
+    parts.push(`<circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="4.5" fill="var(--surface)" stroke="var(--chart-avg)" stroke-width="2.5" />`);
+
+    parts.push(`<text x="${pad.left}" y="${height - 5}" text-anchor="start" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="10.5">${escapeHtml(formatShortDate(series[0].entry_date))}</text>`);
+    if (series.length > 1) {
+      parts.push(`<text x="${width - pad.right}" y="${height - 5}" text-anchor="end" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="10.5">${escapeHtml(formatShortDate(series[series.length - 1].entry_date))}</text>`);
+    }
+
+    dom.ovBodySparkline.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    dom.ovBodySparkline.innerHTML = parts.join("");
+  }
+
   function renderAll() {
     renderUnits();
     renderLiftsBoard();
@@ -1383,6 +1660,7 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
     renderChart();
     renderEntries();
     renderSyncStatus();
+    renderOverview();
   }
 
   // =========================================================================
@@ -1990,8 +2268,69 @@ create policy "Allow personal preferences sync" on public.personal_preferences f
   // =========================================================================
   function bindEvents() {
     // Primary Mode Tabs
+    dom.tabModeOverview.addEventListener("click", () => setMode("overview"));
     dom.tabModeLifting.addEventListener("click", () => setMode("lifting"));
     dom.tabModeBody.addEventListener("click", () => setMode("body"));
+
+    // Overview Quick Actions & Interactive Drill-downs
+    dom.ovLogLiftBtn.addEventListener("click", () => {
+      setMode("lifting");
+      dom.liftExerciseInput.focus();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    const openBodyLog = () => {
+      setMode("body");
+      dom.weightInput.focus();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+    dom.ovLogWeightBtn.addEventListener("click", openBodyLog);
+    dom.ovEmptyWeightBtn.addEventListener("click", openBodyLog);
+    dom.ovOpenBodyBtn.addEventListener("click", () => setMode("body"));
+    dom.ovKpiBodyBtn.addEventListener("click", () => setMode("body"));
+
+    dom.ovOpenLiftsBtn.addEventListener("click", () => setMode("lifting"));
+    dom.ovKpiLoadBtn.addEventListener("click", () => setMode("lifting"));
+
+    dom.ovKpiTopBtn.addEventListener("click", () => {
+      const ex = dom.ovKpiTopBtn.getAttribute("data-exercise");
+      if (ex) state.selectedExercise = ex;
+      setMode("lifting");
+    });
+
+    dom.ovMuscleBars.addEventListener("click", (e) => {
+      const row = e.target.closest("[data-ov-cat]");
+      if (!row) return;
+      const cat = row.getAttribute("data-ov-cat");
+      state.liftCategoryFilter = cat;
+      document.querySelectorAll(".cat-filter-btn").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-cat") === cat);
+      });
+      renderLiftsBoard();
+      setMode("lifting");
+    });
+
+    dom.ovTopLiftsList.addEventListener("click", (e) => {
+      const row = e.target.closest("[data-ov-exercise]");
+      if (!row) return;
+      state.selectedExercise = row.getAttribute("data-ov-exercise");
+      renderLiftsBoard();
+      setMode("lifting");
+    });
+
+    dom.ovRecentList.addEventListener("click", (e) => {
+      const row = e.target.closest("[data-ov-recent-type]");
+      if (!row) return;
+      const type = row.getAttribute("data-ov-recent-type");
+      if (type === "body") {
+        setMode("body");
+      } else {
+        const ex = row.getAttribute("data-ov-recent-ex");
+        if (ex) state.selectedExercise = ex;
+        renderLiftsBoard();
+        setMode("lifting");
+      }
+    });
 
     // Unit toggle
     [dom.unitKgBtn, dom.unitLbsBtn].forEach((btn) => {

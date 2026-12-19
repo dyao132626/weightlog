@@ -73,7 +73,16 @@
 
     <!-- Primary Mode Tabs -->
     <nav class="mode-tabs" role="tablist" aria-label="Tracker sections">
-      <button type="button" id="tab-mode-lifting" class="mode-tab active" role="tab" aria-selected="true" data-mode="lifting">
+      <button type="button" id="tab-mode-overview" class="mode-tab active" role="tab" aria-selected="true" data-mode="overview">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="9" rx="1.5" />
+          <rect x="14" y="3" width="7" height="5" rx="1.5" />
+          <rect x="14" y="12" width="7" height="9" rx="1.5" />
+          <rect x="3" y="16" width="7" height="5" rx="1.5" />
+        </svg>
+        <span>Overview</span>
+      </button>
+      <button type="button" id="tab-mode-lifting" class="mode-tab" role="tab" aria-selected="false" data-mode="lifting">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M6.5 6.5h11" />
           <path d="M6.5 17.5h11" />
@@ -82,7 +91,7 @@
           <path d="M3 16V8" />
           <path d="M21 16V8" />
         </svg>
-        <span>Lifting Weights</span>
+        <span>Lifting</span>
         <span id="lifting-count-pill" class="tab-count">0</span>
       </button>
       <button type="button" id="tab-mode-body" class="mode-tab" role="tab" aria-selected="false" data-mode="body">
@@ -96,9 +105,109 @@
     </nav>
 
     <!-- =================================================================== -->
+    <!-- VIEW 0: MINIMALISTIC OVERVIEW                                       -->
+    <!-- =================================================================== -->
+    <main id="view-overview" class="main-content" role="tabpanel" aria-labelledby="tab-mode-overview">
+      <!-- Editorial Hero -->
+      <section class="card overview-hero">
+        <div class="overview-hero-top">
+          <div>
+            <p id="overview-date" class="overview-eyebrow"></p>
+            <h2 id="overview-greeting" class="overview-headline">Your Training Snapshot</h2>
+          </div>
+          <div class="overview-quick-actions">
+            <button type="button" id="ov-log-lift-btn" class="btn btn-primary">+ Log Lift</button>
+            <button type="button" id="ov-log-weight-btn" class="btn btn-secondary">+ Log Weight</button>
+          </div>
+        </div>
+
+        <div class="overview-kpi-row">
+          <div class="ov-kpi" id="ov-kpi-body-btn" role="button" tabindex="0">
+            <span class="metric-label">Body Weight</span>
+            <div class="ov-kpi-val-row">
+              <strong id="ov-body-weight" class="ov-kpi-value">—</strong>
+              <span id="ov-body-delta" class="delta-badge neutral hidden"></span>
+            </div>
+            <span id="ov-body-sub" class="metric-sub">Tap to log weigh-in</span>
+          </div>
+
+          <div class="ov-kpi" id="ov-kpi-load-btn" role="button" tabindex="0">
+            <span class="metric-label">Total Working Load</span>
+            <div class="ov-kpi-val-row">
+              <strong id="ov-total-load" class="ov-kpi-value">—</strong>
+            </div>
+            <span id="ov-lifts-count-sub" class="metric-sub">Across 0 exercises</span>
+          </div>
+
+          <div class="ov-kpi" id="ov-kpi-top-btn" role="button" tabindex="0">
+            <span class="metric-label">Heaviest Lift</span>
+            <div class="ov-kpi-val-row">
+              <strong id="ov-top-lift-val" class="ov-kpi-value">—</strong>
+            </div>
+            <span id="ov-top-lift-name" class="metric-sub">—</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Two-Column Visual Grid: Muscle Balance + Body Weight Pulse -->
+      <div class="overview-grid">
+        <section class="card ov-panel" aria-labelledby="ov-balance-heading">
+          <div class="ov-panel-head">
+            <div>
+              <h2 id="ov-balance-heading" class="card-title">Strength by Muscle Group</h2>
+              <p class="card-subtitle">Combined working load · click a group to filter</p>
+            </div>
+          </div>
+          <div id="ov-muscle-bars" class="ov-bars-list"></div>
+        </section>
+
+        <section class="card ov-panel" aria-labelledby="ov-pulse-heading">
+          <div class="ov-panel-head">
+            <div>
+              <h2 id="ov-pulse-heading" class="card-title">Body Weight Pulse</h2>
+              <p id="ov-pulse-subtitle" class="card-subtitle">7-day smoothed trend</p>
+            </div>
+            <button type="button" id="ov-open-body-btn" class="text-link-btn">Open chart &rarr;</button>
+          </div>
+          <div id="ov-sparkline-wrap" class="ov-sparkline-wrap">
+            <svg id="ov-body-sparkline" class="ov-sparkline-svg" role="img" aria-label="Body weight sparkline"></svg>
+            <div id="ov-body-empty" class="ov-mini-empty hidden">
+              <p>No weigh-ins logged yet.</p>
+              <button type="button" id="ov-empty-weight-btn" class="btn btn-secondary btn-sm">Log first weight</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Bottom Grid: Top Lifts Ranking + Recent Activity -->
+      <div class="overview-grid">
+        <section class="card ov-panel" aria-labelledby="ov-top-lifts-heading">
+          <div class="ov-panel-head">
+            <div>
+              <h2 id="ov-top-lifts-heading" class="card-title">Top Working Lifts</h2>
+              <p class="card-subtitle">Heaviest numbers · tap any lift for progression</p>
+            </div>
+            <button type="button" id="ov-open-lifts-btn" class="text-link-btn">View all &rarr;</button>
+          </div>
+          <div id="ov-top-lifts-list" class="ov-bars-list"></div>
+        </section>
+
+        <section class="card ov-panel" aria-labelledby="ov-recent-heading">
+          <div class="ov-panel-head">
+            <div>
+              <h2 id="ov-recent-heading" class="card-title">Recent Updates</h2>
+              <p class="card-subtitle">Latest logged activity</p>
+            </div>
+          </div>
+          <div id="ov-recent-list" class="ov-recent-list"></div>
+        </section>
+      </div>
+    </main>
+
+    <!-- =================================================================== -->
     <!-- VIEW 1: LIFTING WEIGHTS                                             -->
     <!-- =================================================================== -->
-    <main id="view-lifting" class="main-content" role="tabpanel" aria-labelledby="tab-mode-lifting">
+    <main id="view-lifting" class="main-content hidden" role="tabpanel" aria-labelledby="tab-mode-lifting">
       <!-- Quick Log Lift Card -->
       <section class="card log-card" aria-labelledby="lift-log-heading">
         <div class="section-header-inline">
