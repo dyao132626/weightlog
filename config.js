@@ -8,6 +8,6 @@
  * blank and enter them inside the app's "Cloud Sync" settings modal.
  */
 window.WEIGHTLOG_CONFIG = {
-  supabaseUrl: "",
-  supabaseAnonKey: "",
+  supabaseUrl: "https://ypzwicfenvuwwmkxsrjy.supabase.co",
+  supabaseAnonKey: "sb_publishable_MLS5SUStdGnuX-nsq33HZw_SG2MoZHr",
 };
